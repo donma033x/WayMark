@@ -7,3 +7,10 @@ dist/*
 .env*
 playwright-report/
 test-results/
+
+# Local decrypted backups and restore keys
+*.sqlite
+*.sqlite-*
+waymark-backup-key.pem
+restored.sql
+backups/

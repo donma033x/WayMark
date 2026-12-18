@@ -1,0 +1,67 @@
+export const BACKUP_CRON='41 2 * * *';
+const FORMAT='waymark-backup-v1', AAD=new TextEncoder().encode(FORMAT);
+const MAX_SNAPSHOT=3*1024*1024;
+export const backupFields={
+  bookmarks:'id title url description group_name tags_json visibility pinned created_at updated_at private_note alternate_json card_size display_order check_enabled'.split(' '),
+  group_grants:'provider group_name kind value'.split(' '),
+  read_later:'id url title created_at'.split(' '),
+  runtime_settings:'id revision oidc_generation overrides'.split(' ')
+};
+const maxRows={bookmarks:1000,group_grants:2000,read_later:200,runtime_settings:1};
+const ordered={bookmarks:'id',group_grants:'provider,group_name,kind,value',read_later:'id',runtime_settings:'id'};
+function base64(bytes){
+  let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);
+}
+function decode(text){return Uint8Array.from(atob(text),x=>x.charCodeAt(0));}
+export async function durableSnapshot(db,stamp){
+  const entries=Object.entries(backupFields);
+  const result=await db.batch([
+    db.prepare('SELECT name FROM d1_migrations ORDER BY name'),
+    ...entries.map(([table,cols])=>db.prepare(`SELECT ${cols.join(',')} FROM ${table} ORDER BY ${ordered[table]} LIMIT ${maxRows[table]+1}`))
+  ]);
+  const tables={};
+  for(const [i,[key]] of entries.entries()){
+    tables[key]=result[i+1].results;if(tables[key].length>maxRows[key])throw Error('WayMark backup data exceeds supported limits');
+  }
+  const snapshot={format:FORMAT,createdAt:new Date(stamp*1000).toISOString(),migrations:result[0].results.map(x=>x.name),tables};
+  return snapshot;
+}
+export async function encryptBackup(snapshot,spki){
+  const bytes=new TextEncoder().encode(JSON.stringify(snapshot));
+  if(bytes.byteLength>MAX_SNAPSHOT)throw Error('WayMark backup exceeds supported size');
+  const publicKey=await crypto.subtle.importKey('spki',decode(spki),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
+  if(publicKey.algorithm.modulusLength<3072)throw Error('WayMark backup key must be at least RSA 3072');
+  const material=crypto.getRandomValues(new Uint8Array(32)), iv=crypto.getRandomValues(new Uint8Array(12));
+  try{
+    const key=await crypto.subtle.importKey('raw',material,'AES-GCM',false,['encrypt']);
+    const [gzip,wrapped]=await Promise.all([
+      new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
+      crypto.subtle.encrypt({name:'RSA-OAEP'},publicKey,material)
+    ]);
+    const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:AAD},key,gzip);
+    return {format:FORMAT,key:base64(new Uint8Array(wrapped)),iv:base64(iv),ciphertext:base64(new Uint8Array(ciphertext))};
+  }finally{material.fill(0);}
+}
+export async function pushScheduledBackup(env,stamp,request=fetch){
+  const repo=env.WAYMARK_BACKUP_REPO,token=env.WAYMARK_BACKUP_TOKEN,spki=env.WAYMARK_BACKUP_PUBLIC_KEY;
+  if(!repo&&!token&&!spki)return {status:'disabled'};
+  if(typeof repo!=='string'||!/^[-a-z\d]{1,39}\/[-a-z\d_.]{1,100}$/i.test(repo)||repo.split('/')[1].startsWith('.')||!token||!spki)throw Error('WayMark backup configuration incomplete');
+  const api=new URL(`https://api.github.com/repos/${repo}/`);
+  const headers={accept:'application/vnd.github+json',authorization:`Bearer ${token}`,'user-agent':'WayMark encrypted backup','x-github-api-version':'2022-11-28'};
+  const get=path=>request(new URL(path,api),{headers,redirect:'manual',signal:AbortSignal.timeout(4500)});
+  const r=await get(api.pathname.slice(0,-1));
+  if(!r.ok){await r.body?.cancel();throw Error('Cannot verify the configured GitHub backup repository');}
+  const info=await r.json();
+  if(info.full_name?.toLowerCase()!==repo.toLowerCase()||info.private!==true||info.visibility!=='private'||info.archived||info.disabled)throw Error('WayMark backups require the configured private GitHub repository');
+  const date=new Date(stamp*1000).toISOString().slice(0,10), path=`contents/backups/${date}.json`;
+  const previous=await get(path);
+  if(previous.ok){await previous.body?.cancel();return {status:'already'};}
+  await previous.body?.cancel();
+  if(previous.status!==404)throw Error('Cannot check for today’s encrypted WayMark backup');
+  const encrypted=await encryptBackup(await durableSnapshot(env.DB,stamp),spki);
+  const body=JSON.stringify({message:`WayMark encrypted snapshot ${date}`,content:base64(new TextEncoder().encode(JSON.stringify(encrypted)+'\n'))});
+  const write=await request(new URL(path,api),{method:'PUT',headers:{...headers,'content-type':'application/json'},redirect:'manual',signal:AbortSignal.timeout(9000),body});
+  await write.body?.cancel();
+  if(write.status!==201)throw Error('GitHub did not accept the encrypted WayMark backup');
+  return {status:'written',date};
+}

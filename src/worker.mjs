@@ -1,3 +1,4 @@
+import {BACKUP_CRON,pushScheduledBackup} from './encrypted-backup.mjs';
 import {LINK_AUDIT_CRON,runLinkAudit,linkAuditReport} from './weekly-link-audit.mjs';
 import {sharedDraft} from '../public/shared-link.js';
 import {initialPage} from './initial-page.mjs';
@@ -492,6 +493,7 @@ export default {
   async scheduled(event,env){
     const stamp=Math.floor(event.scheduledTime/1000);
     if(event.cron===LINK_AUDIT_CRON)return runLinkAudit(env.DB,stamp);
+    if(event.cron===BACKUP_CRON)return pushScheduledBackup(env,stamp);
     return updateIndicators(env,stamp,fetch,event.cron===ICON_REFRESH_CRON);
   },
   async fetch(request,env) {

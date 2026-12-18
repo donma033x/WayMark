@@ -1351,6 +1351,65 @@ var require_saxes = __commonJS({
   }
 });
 
+// src/encrypted-backup.mjs
+var BACKUP_CRON = "41 2 * * *", FORMAT = "waymark-backup-v1", AAD = new TextEncoder().encode(FORMAT), MAX_SNAPSHOT = 3 * 1024 * 1024, backupFields = {
+  bookmarks: "id title url description group_name tags_json visibility pinned created_at updated_at private_note alternate_json card_size display_order check_enabled".split(" "),
+  group_grants: "provider group_name kind value".split(" "),
+  read_later: "id url title created_at".split(" "),
+  runtime_settings: "id revision oidc_generation overrides".split(" ")
+}, maxRows = { bookmarks: 1e3, group_grants: 2e3, read_later: 200, runtime_settings: 1 }, ordered = { bookmarks: "id", group_grants: "provider,group_name,kind,value", read_later: "id", runtime_settings: "id" };
+function base64(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(text);
+}
+function decode(text) {
+  return Uint8Array.from(atob(text), (x) => x.charCodeAt(0));
+}
+async function durableSnapshot(db, stamp) {
+  let entries = Object.entries(backupFields), result = await db.batch([
+    db.prepare("SELECT name FROM d1_migrations ORDER BY name"),
+    ...entries.map(([table, cols]) => db.prepare(`SELECT ${cols.join(",")} FROM ${table} ORDER BY ${ordered[table]} LIMIT ${maxRows[table] + 1}`))
+  ]), tables = {};
+  for (let [i, [key]] of entries.entries())
+    if (tables[key] = result[i + 1].results, tables[key].length > maxRows[key]) throw Error("WayMark backup data exceeds supported limits");
+  return { format: FORMAT, createdAt: new Date(stamp * 1e3).toISOString(), migrations: result[0].results.map((x) => x.name), tables };
+}
+async function encryptBackup(snapshot, spki) {
+  let bytes = new TextEncoder().encode(JSON.stringify(snapshot));
+  if (bytes.byteLength > MAX_SNAPSHOT) throw Error("WayMark backup exceeds supported size");
+  let publicKey = await crypto.subtle.importKey("spki", decode(spki), { name: "RSA-OAEP", hash: "SHA-256" }, !1, ["encrypt"]);
+  if (publicKey.algorithm.modulusLength < 3072) throw Error("WayMark backup key must be at least RSA 3072");
+  let material = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  try {
+    let key = await crypto.subtle.importKey("raw", material, "AES-GCM", !1, ["encrypt"]), [gzip, wrapped] = await Promise.all([
+      new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer(),
+      crypto.subtle.encrypt({ name: "RSA-OAEP" }, publicKey, material)
+    ]), ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: AAD }, key, gzip);
+    return { format: FORMAT, key: base64(new Uint8Array(wrapped)), iv: base64(iv), ciphertext: base64(new Uint8Array(ciphertext)) };
+  } finally {
+    material.fill(0);
+  }
+}
+async function pushScheduledBackup(env, stamp, request = fetch) {
+  let repo = env.WAYMARK_BACKUP_REPO, token = env.WAYMARK_BACKUP_TOKEN, spki = env.WAYMARK_BACKUP_PUBLIC_KEY;
+  if (!repo && !token && !spki) return { status: "disabled" };
+  if (typeof repo != "string" || !/^[-a-z\d]{1,39}\/[-a-z\d_.]{1,100}$/i.test(repo) || repo.split("/")[1].startsWith(".") || !token || !spki) throw Error("WayMark backup configuration incomplete");
+  let api2 = new URL(`https://api.github.com/repos/${repo}/`), headers = { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "WayMark encrypted backup", "x-github-api-version": "2022-11-28" }, get = (path2) => request(new URL(path2, api2), { headers, redirect: "manual", signal: AbortSignal.timeout(4500) }), r = await get(api2.pathname.slice(0, -1));
+  if (!r.ok)
+    throw await r.body?.cancel(), Error("Cannot verify the configured GitHub backup repository");
+  let info = await r.json();
+  if (info.full_name?.toLowerCase() !== repo.toLowerCase() || info.private !== !0 || info.visibility !== "private" || info.archived || info.disabled) throw Error("WayMark backups require the configured private GitHub repository");
+  let date = new Date(stamp * 1e3).toISOString().slice(0, 10), path = `contents/backups/${date}.json`, previous = await get(path);
+  if (previous.ok)
+    return await previous.body?.cancel(), { status: "already" };
+  if (await previous.body?.cancel(), previous.status !== 404) throw Error("Cannot check for today\u2019s encrypted WayMark backup");
+  let encrypted = await encryptBackup(await durableSnapshot(env.DB, stamp), spki), body = JSON.stringify({ message: `WayMark encrypted snapshot ${date}`, content: base64(new TextEncoder().encode(JSON.stringify(encrypted) + `
+`)) }), write = await request(new URL(path, api2), { method: "PUT", headers: { ...headers, "content-type": "application/json" }, redirect: "manual", signal: AbortSignal.timeout(9e3), body });
+  if (await write.body?.cancel(), write.status !== 201) throw Error("GitHub did not accept the encrypted WayMark backup");
+  return { status: "written", date };
+}
+
 // src/favicon-svg.mjs
 var import_saxes = __toESM(require_saxes(), 1), ns = "http://www.w3.org/2000/svg", words = (s) => new Set(s.split(" ")), shapes = words("path rect circle ellipse line polyline polygon"), elements = words("svg g defs clipPath mask linearGradient radialGradient stop path rect circle ellipse line polyline polygon"), definitions = words("defs clipPath mask linearGradient radialGradient"), attributes = words("id width height viewBox preserveAspectRatio x y x1 x2 y1 y2 rx ry cx cy r fx fy fr d points transform fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity color vector-effect clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity"), escape = (s) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), fragment = /^url\(#[\w.:-]+\)$/;
 function staticSVG(bytes) {
@@ -1745,7 +1804,7 @@ function decodeBase64(encoded) {
 }
 
 // node_modules/jose/dist/webapi/util/base64url.js
-function decode(input) {
+function decode2(input) {
   if (Uint8Array.fromBase64)
     return Uint8Array.fromBase64(typeof input == "string" ? input : decoder.decode(input), {
       alphabet: "base64url"
@@ -1927,7 +1986,7 @@ var isCryptoKey = (key) => {
 // node_modules/jose/dist/webapi/lib/helpers.js
 function decodeBase64url(value, label, ErrorClass) {
   try {
-    return decode(value);
+    return decode2(value);
   } catch {
     throw new ErrorClass(`Failed to base64url decode the ${label}`);
   }
@@ -2232,7 +2291,7 @@ async function normalizeKey(key, alg) {
     return handleJWK(key, jwk, alg);
   }
   if (isJWK(key))
-    return key.k ? decode(key.k) : handleJWK(key, key, alg, !0);
+    return key.k ? decode2(key.k) : handleJWK(key, key, alg, !0);
   throw new Error("unreachable");
 }
 
@@ -2245,7 +2304,7 @@ async function importJWK(jwk, alg, options) {
     case "oct":
       if (typeof jwk.k != "string" || !jwk.k)
         throw new TypeError('missing "k" (Key Value) Parameter value');
-      return decode(jwk.k);
+      return decode2(jwk.k);
     case "RSA":
       if ("oth" in jwk && jwk.oth !== void 0)
         throw new JOSENotSupported('RSA JWK "oth" (Other Primes Info) Parameter value is not supported');
@@ -2414,7 +2473,7 @@ async function flattenedVerify(jws, key, options) {
   let parsedProt = {};
   if (jws.protected)
     try {
-      let protectedHeader = decode(jws.protected);
+      let protectedHeader = decode2(jws.protected);
       parsedProt = JSON.parse(decoder.decode(protectedHeader));
     } catch {
       throw new JWSInvalid("JWS Protected Header is invalid");
@@ -2930,14 +2989,14 @@ async function readJSON(req, max = 16e3) {
   /^application\/json(?:\s*;|$)/i.test(req.headers.get("content-type") || "") || fail(415, "\u8BF7\u4F7F\u7528 JSON\u3002"), Number(req.headers.get("content-length")) > max && fail(413, "\u63D0\u4EA4\u5185\u5BB9\u592A\u5927\u3002");
   let reader = req.body?.getReader();
   reader || fail(400, "\u8BF7\u6C42\u7F3A\u5C11\u5185\u5BB9\u3002");
-  let length = 0, text = "", decode2 = new TextDecoder("utf-8", { fatal: !0 });
+  let length = 0, text = "", decode3 = new TextDecoder("utf-8", { fatal: !0 });
   try {
     for (; ; ) {
       let { done, value } = await reader.read();
       if (done) break;
-      (length += value.byteLength) > max && (await reader.cancel(), fail(413, "\u63D0\u4EA4\u5185\u5BB9\u592A\u5927\u3002")), text += decode2.decode(value, { stream: !0 });
+      (length += value.byteLength) > max && (await reader.cancel(), fail(413, "\u63D0\u4EA4\u5185\u5BB9\u592A\u5927\u3002")), text += decode3.decode(value, { stream: !0 });
     }
-    let obj = JSON.parse(text + decode2.decode());
+    let obj = JSON.parse(text + decode3.decode());
     if (!obj || typeof obj != "object" || Array.isArray(obj)) throw new Error();
     return obj;
   } catch (err) {
@@ -3242,7 +3301,7 @@ async function shareTarget(request, env, url) {
 var worker_default = {
   async scheduled(event, env) {
     let stamp = Math.floor(event.scheduledTime / 1e3);
-    return event.cron === LINK_AUDIT_CRON ? runLinkAudit(env.DB, stamp) : updateIndicators(env, stamp, fetch, event.cron === ICON_REFRESH_CRON);
+    return event.cron === LINK_AUDIT_CRON ? runLinkAudit(env.DB, stamp) : event.cron === BACKUP_CRON ? pushScheduledBackup(env, stamp) : updateIndicators(env, stamp, fetch, event.cron === ICON_REFRESH_CRON);
   },
   async fetch(request, env) {
     try {

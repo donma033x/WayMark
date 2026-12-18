@@ -1,0 +1,29 @@
+# 路标的异地加密备份
+
+自动备份默认不启用。配置后，Worker 每天 02:41 UTC（北京时间 10:41）检查一次，写入你指定的 GitHub **私有**仓库 `backups/YYYY-MM-DD.json`。同日已有备份不覆盖。Worker 会先核对仓库完整名称和私有状态，只把密文送到 GitHub。保存数据包括书签（含私密、备注、备用网址和顺序）、分组授权、稍后读和 D1 中保存的页面设置。登录会话、尝试限流、临时 OIDC 数据和可重建的图标/巡检缓存不会进入备份。未存放在 D1 的 Worker 环境变量和密钥需另行保存。
+
+## 首次配置
+
+1. 在自己的 GitHub 帐号下创建并初始化一个私有仓库（例如 `waymark-backup`，可勾选添加 README）。创建细粒度令牌，仓库范围仅选这个仓库，权限只需 **Contents: Read and write**（以及 GitHub 默认的 Metadata: Read）。不要使用能写入多个项目的令牌。
+2. 在自己可信的电脑生成密钥。私钥只保存在自己能找回的两处安全位置，不要上传到 GitHub 或 Cloudflare。以下命令对私钥文件使用私有权限：
+
+   ```sh
+   umask 077
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out waymark-backup-key.pem
+   openssl pkey -in waymark-backup-key.pem -pubout -outform DER | openssl base64 -A
+   ```
+
+3. 在 WayMark Worker 的变量和密钥中设置 `WAYMARK_BACKUP_REPO`（`账号/仓库名`）、`WAYMARK_BACKUP_PUBLIC_KEY`（上面输出的公钥）和 **Secret** `WAYMARK_BACKUP_TOKEN`（仓库专用令牌）。三项缺一不会产生备份。Git 部署会注册 `41 2 * * *` UTC；单文件部署需手动添加该触发器。
+4. 到下一个定时点后确认私有仓库中实际出现加密文件。要提前验证，先做一次独立测试恢复，不将任何测试内容写进待保护的数据库。
+
+## 恢复到新数据库
+
+1. 下载一份加密文件。在可信电脑用 Node 22 或更新版本运行：
+
+   ```sh
+   node scripts/restore-backup.mjs 2026-12-18.json waymark-backup-key.pem restored.sqlite
+   ```
+
+   只会创建一个不存在的新 SQLite 文件，不覆盖现有文件。恢复脚本会检查完整性并打印行数。私钥、解密后的 SQLite、以及下一步产生的 SQL 都属于私密数据，不要提交到 Git。
+2. 如果重新部署到 Cloudflare D1，先按[官方 D1 导入说明](https://developers.cloudflare.com/d1/best-practices/import-export-data/)把 SQLite `.dump` 转成 SQL（移除事务控制语句），然后只导入**新建且未初始化**的 D1 数据库。验证行数和必要设置后再切换 Worker 绑定；不要覆盖仍在使用的数据库。
+3. 恢复环境里的 `ADMIN_VERIFIER`、Worker Secrets 和域名配置。旧登录不会续期，OIDC 需要在新部署上重新登录验证。若换备份公钥，保留旧私钥以解密旧备份。
