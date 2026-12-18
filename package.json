@@ -23,8 +23,10 @@
   "type": "module",
   "private": true,
   "devDependencies": {
+    "@noble/curves": "2.5.1",
     "@playwright/test": "1.66.1",
     "esbuild": "0.28.2",
+    "sshpk": "1.18.0",
     "wrangler": "4.176.0"
   },
   "dependencies": {

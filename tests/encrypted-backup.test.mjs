@@ -1,10 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
+import sshpk from 'sshpk';
+import {x25519PrivateFromOpenSSH,x25519PublicFromOpenSSH} from '../scripts/backup-ssh-key.mjs';
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {build} from 'esbuild';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {durableSnapshot,pushScheduledBackup,isBackupTime} from '../src/encrypted-backup.mjs';
 import {decryptBackup,restoreBackup} from '../scripts/restore-backup.mjs';
@@ -12,8 +15,10 @@ import {decryptBackup,restoreBackup} from '../scripts/restore-backup.mjs';
 test('Daily backup checks an owned secret Gist, writes ciphertext only, skips repeat, and restores into a new database',async()=>{
   const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'waymark',modules:true,scriptPath:'dist/waymark-single-file.js',compatibilityDate:'2026-12-18',d1Databases:{DB:'backup-test'}}]}));
   const tmp=await mkdtemp(join(tmpdir(),'waymark-backup-'));
-  const rsa=generateKeyPairSync('rsa',{modulusLength:3072});
-  const pub=rsa.publicKey.export({type:'spki',format:'der'}).toString('base64');
+  const pair=generateKeyPairSync('ed25519');
+  const privateKey=Buffer.from(sshpk.parsePrivateKey(pair.privateKey.export({type:'pkcs8',format:'pem'}),'pem').toString('ssh'));
+  const publicKey=sshpk.parseKey(pair.publicKey.export({type:'spki',format:'pem'}),'pem').toString('ssh');
+  const pub=x25519PublicFromOpenSSH(publicKey).export({type:'spki',format:'der'}).toString('base64');
   try{
     const db=await mf.getD1Database('DB');
     const sql=(await readFile('dist/waymark-d1.sql','utf8')).replace(/^[\t ]*--.*$/gm,'').replace(/CREATE TRIGGER[\s\S]+?END;/g,s=>s.replaceAll(';','\x01')+';');
@@ -37,7 +42,7 @@ test('Daily backup checks an owned secret Gist, writes ciphertext only, skips re
       if(o.method==='PATCH'){
         patches++;const data=JSON.parse(o.body);stored=data.files['waymark-latest.json'].content;metadata=data.files['waymark-status.json'].content;
         assert.doesNotMatch(stored,/private backup fixture|fixture-client-secret|ephemeral-session-fixture|fixture-user/);
-        assert.deepEqual(JSON.parse(metadata),{format:'waymark-backup-v1',date:'2026-12-18'});
+        assert.deepEqual(JSON.parse(metadata),{format:'waymark-backup-v2',date:'2026-12-18'});
         return new Response(null,{status:200});
       }
       const files=stored?{'waymark-latest.json':{},'waymark-status.json':{content:metadata}}:{};
@@ -49,12 +54,13 @@ test('Daily backup checks an owned secret Gist, writes ciphertext only, skips re
     owner='fixture';
     assert.deepEqual(await pushScheduledBackup(env,stamp,request),{status:'written',date:'2026-12-18'});
     assert.deepEqual(await pushScheduledBackup(env,stamp,request),{status:'already'});assert.equal(patches,1);
-    const envelope=JSON.parse(stored);assert.deepEqual(Object.keys(envelope),['format','key','iv','ciphertext']);
-    const snapshot=decryptBackup(envelope,rsa.privateKey);
+    const envelope=JSON.parse(stored);assert.deepEqual(Object.keys(envelope),['format','ephemeral','salt','iv','ciphertext']);
+    const snapshot=decryptBackup(envelope,privateKey);
+    assert.deepEqual(decryptBackup(envelope,x25519PrivateFromOpenSSH(privateKey)),snapshot);
     assert.deepEqual(snapshot,await durableSnapshot(db,stamp));
     assert.ok(!Object.hasOwn(snapshot.tables,'sessions'));assert.ok(!Object.hasOwn(snapshot.tables,'favicon_cache'));
     const altered={...envelope};const bytes=Buffer.from(altered.ciphertext,'base64');bytes[0]^=1;altered.ciphertext=bytes.toString('base64');
-    assert.throws(()=>decryptBackup(altered,rsa.privateKey));
+    assert.throws(()=>decryptBackup(altered,privateKey));
     const out=join(tmp,'restore.sqlite');
     assert.deepEqual(await restoreBackup(snapshot,out),{bookmarks:7,group_grants:1,read_later:1,runtime_settings:1});
     await assert.rejects(restoreBackup(snapshot,out),/EEXIST/);
@@ -67,4 +73,20 @@ test('Daily backup checks an owned secret Gist, writes ciphertext only, skips re
       assert.equal(JSON.parse(restored.prepare('SELECT overrides FROM runtime_settings').get().overrides).OIDC_CLIENT_SECRET,'fixture-client-secret');
     }finally{restored.close();}
   }finally{await mf.dispose();await rm(tmp,{force:true,recursive:true});}
+});
+
+
+test('Native Workers X25519 ciphertext restores with an OpenSSH Ed25519 key converted offline',async()=>{
+  const pair=generateKeyPairSync('ed25519');
+  const privateKey=Buffer.from(sshpk.parsePrivateKey(pair.privateKey.export({type:'pkcs8',format:'pem'}),'pem').toString('ssh'));
+  const publicKey=sshpk.parseKey(pair.publicKey.export({type:'spki',format:'pem'}),'pem').toString('ssh');
+  const converted=x25519PublicFromOpenSSH(publicKey).export({type:'spki',format:'der'}).toString('base64');
+  const {outputFiles}=await build({entryPoints:['tests/fixtures/backup-crypto-worker.mjs'],bundle:true,write:false,format:'esm'});
+  const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'backup-crypto',modules:true,script:outputFiles[0].text,compatibilityDate:'2026-12-18'}]}));
+  try{
+    const snapshot={format:'waymark-backup-v1',migrations:['0001_initial.sql'],tables:{fixture:['offline only']}};
+    const response=await mf.dispatchFetch('http://localhost/',{method:'POST',body:JSON.stringify({snapshot,publicKey:converted})});
+    assert.equal(response.status,200,await response.clone().text());
+    assert.deepEqual(decryptBackup(await response.json(),privateKey),snapshot);
+  }finally{await mf.dispose();}
 });

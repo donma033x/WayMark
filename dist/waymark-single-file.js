@@ -1352,7 +1352,7 @@ var require_saxes = __commonJS({
 });
 
 // src/encrypted-backup.mjs
-var isBackupTime = (stamp) => new Date(stamp * 1e3).getUTCHours() === 2, FORMAT = "waymark-backup-v1", AAD = new TextEncoder().encode(FORMAT), MAX_SNAPSHOT = 3 * 1024 * 1024, backupFields = {
+var isBackupTime = (stamp) => new Date(stamp * 1e3).getUTCHours() === 2, FORMAT = "waymark-backup-v1", SEALED = "waymark-backup-v2", AAD = new TextEncoder().encode(SEALED), DOMAIN = new TextEncoder().encode("WayMark X25519 backup key"), MAX_SNAPSHOT = 3 * 1024 * 1024, backupFields = {
   bookmarks: "id title url description group_name tags_json visibility pinned created_at updated_at private_note alternate_json card_size display_order check_enabled".split(" "),
   group_grants: "provider group_name kind value".split(" "),
   read_later: "id url title created_at".split(" "),
@@ -1378,17 +1378,15 @@ async function durableSnapshot(db, stamp) {
 async function encryptBackup(snapshot, spki) {
   let bytes = new TextEncoder().encode(JSON.stringify(snapshot));
   if (bytes.byteLength > MAX_SNAPSHOT) throw Error("WayMark backup exceeds supported size");
-  let publicKey = await crypto.subtle.importKey("spki", decode(spki), { name: "RSA-OAEP", hash: "SHA-256" }, !1, ["encrypt"]);
-  if (publicKey.algorithm.modulusLength < 3072) throw Error("WayMark backup key must be at least RSA 3072");
-  let material = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  let params = { name: "X25519" }, publicKey = await crypto.subtle.importKey("spki", decode(spki), params, !1, []), ephemeral = await crypto.subtle.generateKey(params, !1, ["deriveBits"]), salt = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12)), secret2 = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: publicKey }, ephemeral.privateKey, 256));
   try {
-    let key = await crypto.subtle.importKey("raw", material, "AES-GCM", !1, ["encrypt"]), [gzip, wrapped] = await Promise.all([
+    let material = await crypto.subtle.importKey("raw", secret2, "HKDF", !1, ["deriveKey"]), key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: DOMAIN }, material, { name: "AES-GCM", length: 256 }, !1, ["encrypt"]), [gzip, exchange] = await Promise.all([
       new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer(),
-      crypto.subtle.encrypt({ name: "RSA-OAEP" }, publicKey, material)
+      crypto.subtle.exportKey("spki", ephemeral.publicKey)
     ]), ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: AAD }, key, gzip);
-    return { format: FORMAT, key: base64(new Uint8Array(wrapped)), iv: base64(iv), ciphertext: base64(new Uint8Array(ciphertext)) };
+    return { format: SEALED, ephemeral: base64(new Uint8Array(exchange)), salt: base64(salt), iv: base64(iv), ciphertext: base64(new Uint8Array(ciphertext)) };
   } finally {
-    material.fill(0);
+    secret2.fill(0);
   }
 }
 var encryptedFile = "waymark-latest.json", metadataFile = "waymark-status.json";
@@ -1410,7 +1408,7 @@ async function pushScheduledBackup(env, stamp, request = fetch) {
   let encrypted = await encryptBackup(await durableSnapshot(env.DB, stamp), spki), body = JSON.stringify({ files: {
     [encryptedFile]: { content: JSON.stringify(encrypted) + `
 ` },
-    [metadataFile]: { content: JSON.stringify({ format: FORMAT, date }) + `
+    [metadataFile]: { content: JSON.stringify({ format: SEALED, date }) + `
 ` }
   } }), write = await request(api2, { method: "PATCH", headers: { ...headers, "content-type": "application/json" }, redirect: "manual", signal: AbortSignal.timeout(9e3), body });
   if (await write.body?.cancel(), write.status !== 200) throw Error("GitHub did not accept the encrypted WayMark Gist backup");

@@ -1,19 +1,30 @@
 // Offline restore. Never supply the private key to GitHub or to the Worker.
-import {createDecipheriv,constants,privateDecrypt} from 'node:crypto';
+import {createDecipheriv,constants,privateDecrypt,createPrivateKey,createPublicKey,diffieHellman,hkdfSync} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import {open,readFile,readdir,unlink} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {backupFields} from '../src/encrypted-backup.mjs';
-const FORMAT='waymark-backup-v1';
+import {x25519PrivateFromOpenSSH} from './backup-ssh-key.mjs';
+const FORMAT='waymark-backup-v1', SEALED='waymark-backup-v2';
+function materialFor(envelope,key){
+  if(envelope.format===FORMAT)return privateDecrypt({key,oaepHash:'sha256',padding:constants.RSA_PKCS1_OAEP_PADDING},Buffer.from(envelope.key,'base64'));
+  const salt=Buffer.from(envelope.salt,'base64');
+  if(salt.length!==32)throw Error('Invalid backup salt');
+  const publicKey=createPublicKey({key:Buffer.from(envelope.ephemeral,'base64'),format:'der',type:'spki'});
+  const privateKey=Buffer.isBuffer(key)?(key.includes('BEGIN OPENSSH PRIVATE KEY')?x25519PrivateFromOpenSSH(key):createPrivateKey(key)):key;
+  if(publicKey.asymmetricKeyType!=='x25519'||privateKey.asymmetricKeyType!=='x25519')throw Error('An OpenSSH Ed25519 recovery key is required');
+  const secret=diffieHellman({privateKey,publicKey});
+  try{return Buffer.from(hkdfSync('sha256',secret,salt,'WayMark X25519 backup key',32));}finally{secret.fill(0);}
+}
 const migrationDir=new URL('../migrations/',import.meta.url);
 export function decryptBackup(envelope,keyFile){
-  if(envelope?.format!==FORMAT||typeof envelope.ciphertext!=='string'||envelope.ciphertext.length>5*1024*1024)throw Error('Unsupported or oversized WayMark backup');
-  const material=privateDecrypt({key:keyFile,oaepHash:'sha256',padding:constants.RSA_PKCS1_OAEP_PADDING},Buffer.from(envelope.key,'base64'));
+  if(![FORMAT,SEALED].includes(envelope?.format)||typeof envelope.ciphertext!=='string'||envelope.ciphertext.length>5*1024*1024)throw Error('Unsupported or oversized WayMark backup');
+  const material=materialFor(envelope,keyFile);
   try{
     const iv=Buffer.from(envelope.iv,'base64'), ct=Buffer.from(envelope.ciphertext,'base64');
     if(iv.length!==12||ct.length<17||material.length!==32)throw Error('Invalid backup envelope');
-    const decipher=createDecipheriv('aes-256-gcm',material,iv);decipher.setAAD(Buffer.from(FORMAT));decipher.setAuthTag(ct.subarray(-16));
+    const decipher=createDecipheriv('aes-256-gcm',material,iv);decipher.setAAD(Buffer.from(envelope.format));decipher.setAuthTag(ct.subarray(-16));
     const gz=Buffer.concat([decipher.update(ct.subarray(0,-16)),decipher.final()]);
     const snapshot=JSON.parse(gunzipSync(gz,{maxOutputLength:3*1024*1024}).toString('utf8'));
     if(snapshot?.format!==FORMAT||!Array.isArray(snapshot.migrations)||!snapshot.tables)throw Error('Invalid backup contents');
