@@ -182,6 +182,9 @@ function card(item){
     const status=el('span','marker service-mark',title);status.dataset.status=item.status;
     status.prepend(el('span','service-dot'));meta.append(status);
   }
+  if(item.archive&&!orderMode){
+    const archive=el('a','marker archive-link','查看存档');archive.href=item.archive;archive.target='_blank';archive.rel='noopener noreferrer';meta.append(archive);
+  }
   if(item.pinned){const m=el('span','marker locked');m.append(icon('star',10),document.createTextNode('置顶'));meta.append(m);}
   for(const tag of item.tags.slice(0,4)){meta.append(el('span','marker',`#${tag}`));}
   if(item.description||meta.children.length){

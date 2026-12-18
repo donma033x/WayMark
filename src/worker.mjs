@@ -1,5 +1,6 @@
 import {isBackupTime,pushScheduledBackup} from './encrypted-backup.mjs';
-import {LINK_AUDIT_CRON,runLinkAudit,linkAuditReport} from './weekly-link-audit.mjs';
+import {archiveHref} from './wayback.mjs';
+import {AUDIT_WEEK,LINK_AUDIT_CRON,runLinkAudit,linkAuditReport} from './weekly-link-audit.mjs';
 import {sharedDraft} from '../public/shared-link.js';
 import {initialPage} from './initial-page.mjs';
 import {targetURL,updateIndicators,checkBookmarkNow,refreshBookmarkIcon,ICON_REFRESH_CRON,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
@@ -347,14 +348,21 @@ async function bookmarkCatalog(request,env,url,{publicOnly=false}={}){
   const filter=owner?'':`WHERE visibility='public'${viewer?` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})`:''}`;
   let statement=env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
   if(viewer)statement=statement.bind(await providerKey(options.sso),viewer.viewer_sub,viewer.viewer_groups);
-  const [{results},{results:cached},{results:health}]=await env.DB.batch([
+  const [{results},{results:cached},{results:health},{results:archives}]=await env.DB.batch([
     statement, env.DB.prepare('SELECT origin FROM favicon_cache WHERE mime IS NOT NULL'),
-    env.DB.prepare('SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?').bind(epoch()-STALE_AFTER)
+    env.DB.prepare('SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?').bind(epoch()-STALE_AFTER),
+    env.DB.prepare("SELECT bookmark_id,target,archive_url FROM weekly_link_audit WHERE checked_at>? AND status='down' AND archive_url IS NOT NULL").bind(epoch()-AUDIT_WEEK)
   ]);
   const icons=new Set(cached.map(x=>x.origin)), checks=new Map(health.map(x=>[x.bookmark_id,x]));
+  const snapshots=new Map(archives.map(x=>[x.bookmark_id,x]));
   const bookmarks=results.map(row=>{
     const out=represent(row,owner), link=targetURL(row.url);
     if(row.visibility==='public'&&link){
+      const snapshot=snapshots.get(row.id);
+      if(snapshot?.target===link.href){
+        const archive=archiveHref(row.url,snapshot.archive_url);
+        if(archive)out.archive=archive;
+      }
       if(icons.has(link.origin))out.favicon=`/api/favicon/${row.id}`;
       if(owner)out.faviconRefreshable=true;
     }
@@ -408,7 +416,8 @@ async function api(request, env, url, settings) {
     await loginRequired(request,env);
     const full=url.searchParams.get('scope')==='owner';
     const {results}=await env.DB.prepare(`SELECT ${baseColumns}${full?',private_note,alternate_json':''} FROM bookmarks ${full?'':"WHERE visibility='public'"} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`).all();
-    const bookmarks=results.map(row=>{const {id,...data}=represent(row,full);return data;});
+    const snapshots=new Map(archives.map(x=>[x.bookmark_id,x]));
+  const bookmarks=results.map(row=>{const {id,...data}=represent(row,full);return data;});
     return json({format:'waymark-bookmarks',version:1,scope:full?'owner':'public',bookmarks},200,{'Content-Disposition':`attachment; filename="waymark-${full?'backup':'public'}.json"`});
   }
   if (path === '/api/bookmarks' && method === 'POST') {

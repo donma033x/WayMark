@@ -1695,16 +1695,53 @@ async function updateIndicators(env, stamp = Math.floor(Date.now() / 1e3), reque
   stores.length && await env.DB.batch(stores.slice(0, 36));
 }
 
+// src/wayback.mjs
+var archiveOrigin = "https://web.archive.org", capture = /^\d{14}$/;
+function archiveHref(raw, snapshot, expectedStamp) {
+  let target = targetURL(raw);
+  if (!target || new URL(raw).search || typeof snapshot != "string") return null;
+  try {
+    let reported = new URL(snapshot);
+    if (!["https:", "http:"].includes(reported.protocol) || reported.hostname !== "web.archive.org" || reported.port || reported.username || reported.password || reported.search || reported.hash) return null;
+    let match = /^\/web\/(\d{14})\/(https?:\/\/.+)$/.exec(reported.pathname);
+    if (!match || expectedStamp !== void 0 && match[1] !== expectedStamp) return null;
+    let original = new URL(match[2]);
+    return !["https:", "http:"].includes(original.protocol) || original.port || original.username || original.password || original.search || original.hash || original.host !== target.host || original.pathname !== target.pathname ? null : `${archiveOrigin}/web/${match[1]}/${original.href}`;
+  } catch {
+    return null;
+  }
+}
+async function findSnapshot(raw, request = fetch) {
+  let target = targetURL(raw);
+  if (!target || new URL(raw).search) return null;
+  let available = new URL("https://archive.org/wayback/available");
+  available.searchParams.set("url", target.href);
+  try {
+    let response = await request(available, { method: "GET", redirect: "manual", credentials: "omit", headers: { accept: "application/json" }, signal: AbortSignal.timeout(2600) });
+    if (!response.ok)
+      return await response.body?.cancel(), null;
+    let bytes = await bounded(response, 8192);
+    if (!bytes) return null;
+    let match = JSON.parse(new TextDecoder().decode(bytes))?.archived_snapshots?.closest;
+    return match?.available !== !0 || String(match.status) !== "200" || typeof match.timestamp != "string" || !capture.test(match.timestamp) || typeof match.url != "string" ? null : archiveHref(raw, match.url, match.timestamp);
+  } catch {
+    return null;
+  }
+}
+
 // src/weekly-link-audit.mjs
-var LINK_AUDIT_CRON = "17 * * * *", WEEK = 10080 * 60, LIMIT = 8, projection = `SELECT b.id,b.title,b.url,b.group_name,b.visibility,s.target,s.status,s.checked_at
+var LINK_AUDIT_CRON = "17 * * * *", AUDIT_WEEK = 10080 * 60, LIMIT = 8, projection = `SELECT b.id,b.title,b.url,b.group_name,b.visibility,s.target,s.status,s.checked_at
   FROM bookmarks b LEFT JOIN weekly_link_audit s ON s.bookmark_id=b.id LIMIT 1000`, targetOf = (row) => targetURL(row.url)?.href ?? "", lastCheck = (row, target) => row.target === target && row.checked_at ? row.checked_at : 0;
 async function runLinkAudit(db, stamp, request = fetch) {
-  let { results } = await db.prepare(projection).all(), batch = results.map((row) => ({ ...row, nextTarget: targetOf(row) })).filter((r) => lastCheck(r, r.nextTarget) + WEEK <= stamp).sort((a, b) => lastCheck(a, a.nextTarget) - lastCheck(b, b.nextTarget) || a.id.localeCompare(b.id)).slice(0, LIMIT), seen = /* @__PURE__ */ new Map(), writes = [];
-  for (let row of batch)
-    seen.has(row.nextTarget) || seen.set(row.nextTarget, row.nextTarget ? await checkLink(new URL(row.nextTarget), request) : "unsupported"), writes.push(db.prepare(`INSERT INTO weekly_link_audit(bookmark_id,target,status,checked_at)
-      SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND url=?)
-      ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at
-      WHERE excluded.checked_at>=weekly_link_audit.checked_at`).bind(row.id, row.nextTarget, seen.get(row.nextTarget), stamp, row.id, row.url));
+  let { results } = await db.prepare(projection).all(), batch = results.map((row) => ({ ...row, nextTarget: targetOf(row) })).filter((r) => lastCheck(r, r.nextTarget) + AUDIT_WEEK <= stamp).sort((a, b) => lastCheck(a, a.nextTarget) - lastCheck(b, b.nextTarget) || a.id.localeCompare(b.id)).slice(0, LIMIT), seen = /* @__PURE__ */ new Map(), archives2 = /* @__PURE__ */ new Map(), writes = [];
+  for (let row of batch) {
+    seen.has(row.nextTarget) || seen.set(row.nextTarget, row.nextTarget ? await checkLink(new URL(row.nextTarget), request) : "unsupported");
+    let status = seen.get(row.nextTarget), snapshot = null;
+    status === "down" && row.visibility === "public" && !new URL(row.url).search && await db.prepare("SELECT 1 FROM bookmarks WHERE id=? AND url=? AND visibility='public'").bind(row.id, row.url).first() && (archives2.has(row.nextTarget) || archives2.set(row.nextTarget, await findSnapshot(row.url, request)), snapshot = archives2.get(row.nextTarget)), writes.push(db.prepare(`INSERT INTO weekly_link_audit(bookmark_id,target,status,checked_at,archive_url)
+      SELECT ?,?,?,?,CASE WHEN visibility='public' THEN ? ELSE NULL END FROM bookmarks WHERE id=? AND url=?
+      ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at,archive_url=excluded.archive_url
+      WHERE excluded.checked_at>=weekly_link_audit.checked_at`).bind(row.id, row.nextTarget, status, stamp, snapshot, row.id, row.url));
+  }
   writes.length && await db.batch(writes);
 }
 async function linkAuditReport(db, stamp) {
@@ -1712,7 +1749,7 @@ async function linkAuditReport(db, stamp) {
   for (let row of results) {
     let target = targetOf(row), last = lastCheck(row, target);
     latest = Math.max(latest, last);
-    let status = last && last + WEEK > stamp ? row.status : "pending";
+    let status = last && last + AUDIT_WEEK > stamp ? row.status : "pending";
     counts[status]++, (status === "down" || status === "unknown") && issues.push({ id: row.id, title: row.title, url: row.url, group: row.group_name, visibility: row.visibility, status, checkedAt: last });
   }
   return { counts, issues, latest };
@@ -1742,7 +1779,7 @@ var escape2 = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;
 function card(item, first) {
   let url = new URL(item.url);
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return "";
-  let title = escape2(item.title), letter = escape2(Array.from(item.title)[0]?.toLocaleUpperCase() || "\xB7"), shade = [...item.title].reduce((n, c) => n + c.codePointAt(0), 0) % 5, badges = `${item.visibility === "private" ? '<span class="marker locked">\u79C1\u5BC6</span>' : ""}${Object.hasOwn(states, item.status) ? `<span class="marker service-mark" data-status="${item.status}"><span class="service-dot"></span>${states[item.status]}</span>` : ""}${item.pinned ? '<span class="marker locked">\u7F6E\u9876</span>' : ""}${item.tags.slice(0, 4).map((t) => `<span class="marker">#${escape2(t)}</span>`).join("")}`;
+  let title = escape2(item.title), letter = escape2(Array.from(item.title)[0]?.toLocaleUpperCase() || "\xB7"), shade = [...item.title].reduce((n, c) => n + c.codePointAt(0), 0) % 5, badges = `${item.visibility === "private" ? '<span class="marker locked">\u79C1\u5BC6</span>' : ""}${Object.hasOwn(states, item.status) ? `<span class="marker service-mark" data-status="${item.status}"><span class="service-dot"></span>${states[item.status]}</span>` : ""}${item.archive ? `<a class="marker archive-link" href="${escape2(item.archive)}" target="_blank" rel="noopener noreferrer">\u67E5\u770B\u5B58\u6863</a>` : ""}${item.pinned ? '<span class="marker locked">\u7F6E\u9876</span>' : ""}${item.tags.slice(0, 4).map((t) => `<span class="marker">#${escape2(t)}</span>`).join("")}`;
   return `<article class="card" data-id="${escape2(item.id)}" data-size="${sizes.has(item.size) ? item.size : "normal"}"><div class="card-head"><span class="badge" data-color="${shade}" aria-hidden="true">${letter}</span><div class="card-title"><h3${first ? ' elementtiming="waymark-first-bookmark"' : ""}><a href="${escape2(url.href)}" target="_blank" rel="noopener noreferrer" title="${title}">${title}</a></h3><div class="domain">${escape2(url.host)}</div></div></div>${item.description ? `<p class="card-description" title="${escape2(item.description)}">${escape2(item.description)}</p>` : badges ? '<p class="card-description" aria-hidden="true"></p>' : ""}${badges ? `<div class="card-tail">${badges}</div>` : ""}</article>`;
 }
 function initialPage(data, { inlineData = !0 } = {}) {
@@ -3181,13 +3218,22 @@ async function refreshFavicon(request, env, id) {
 async function bookmarkCatalog(request, env, url, { publicOnly = !1 } = {}) {
   let options = await loginOptions(env, url), owner = !publicOnly && await authenticated(request, env, options), columns = `${baseColumns},check_enabled${owner ? ",private_note,alternate_json" : ""}`, viewer = publicOnly || owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
   viewer && (statement = statement.bind(await providerKey(options.sso), viewer.viewer_sub, viewer.viewer_groups));
-  let [{ results }, { results: cached }, { results: health }] = await env.DB.batch([
+  let [{ results }, { results: cached }, { results: health }, { results: archives2 }] = await env.DB.batch([
     statement,
     env.DB.prepare("SELECT origin FROM favicon_cache WHERE mime IS NOT NULL"),
-    env.DB.prepare("SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?").bind(epoch2() - STALE_AFTER)
-  ]), icons = new Set(cached.map((x) => x.origin)), checks = new Map(health.map((x) => [x.bookmark_id, x])), bookmarks = results.map((row) => {
+    env.DB.prepare("SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?").bind(epoch2() - STALE_AFTER),
+    env.DB.prepare("SELECT bookmark_id,target,archive_url FROM weekly_link_audit WHERE checked_at>? AND status='down' AND archive_url IS NOT NULL").bind(epoch2() - AUDIT_WEEK)
+  ]), icons = new Set(cached.map((x) => x.origin)), checks = new Map(health.map((x) => [x.bookmark_id, x])), snapshots = new Map(archives2.map((x) => [x.bookmark_id, x])), bookmarks = results.map((row) => {
     let out = represent(row, owner), link = targetURL(row.url);
-    if (row.visibility === "public" && link && (icons.has(link.origin) && (out.favicon = `/api/favicon/${row.id}`), owner && (out.faviconRefreshable = !0)), row.check_enabled && (owner || row.visibility === "public")) {
+    if (row.visibility === "public" && link) {
+      let snapshot = snapshots.get(row.id);
+      if (snapshot?.target === link.href) {
+        let archive = archiveHref(row.url, snapshot.archive_url);
+        archive && (out.archive = archive);
+      }
+      icons.has(link.origin) && (out.favicon = `/api/favicon/${row.id}`), owner && (out.faviconRefreshable = !0);
+    }
+    if (row.check_enabled && (owner || row.visibility === "public")) {
       let health2 = checks.get(row.id);
       out.status = health2?.target === link?.href && health2?.status ? health2.status : "pending", owner && (out.statusEnabled = !0);
     }
@@ -3227,7 +3273,7 @@ async function api(request, env, url, settings) {
   if (["/api/import/preview", "/api/import/commit"].includes(path) && method === "POST") return importAction(request, env, path);
   if (path === "/api/export" && method === "GET") {
     await loginRequired(request, env);
-    let full = url.searchParams.get("scope") === "owner", { results } = await env.DB.prepare(`SELECT ${baseColumns}${full ? ",private_note,alternate_json" : ""} FROM bookmarks ${full ? "" : "WHERE visibility='public'"} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`).all(), bookmarks = results.map((row) => {
+    let full = url.searchParams.get("scope") === "owner", { results } = await env.DB.prepare(`SELECT ${baseColumns}${full ? ",private_note,alternate_json" : ""} FROM bookmarks ${full ? "" : "WHERE visibility='public'"} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`).all(), snapshots = new Map(archives.map((x) => [x.bookmark_id, x])), bookmarks = results.map((row) => {
       let { id, ...data } = represent(row, full);
       return data;
     });
@@ -3541,6 +3587,9 @@ function card(item){
     const title={up:'\u5728\u7EBF',down:'\u65E0\u6CD5\u8BBF\u95EE',unknown:'\u65E0\u6CD5\u786E\u8BA4',pending:'\u5F85\u786E\u8BA4'}[item.status];
     const status=el('span','marker service-mark',title);status.dataset.status=item.status;
     status.prepend(el('span','service-dot'));meta.append(status);
+  }
+  if(item.archive&&!orderMode){
+    const archive=el('a','marker archive-link','\u67E5\u770B\u5B58\u6863');archive.href=item.archive;archive.target='_blank';archive.rel='noopener noreferrer';meta.append(archive);
   }
   if(item.pinned){const m=el('span','marker locked');m.append(icon('star',10),document.createTextNode('\u7F6E\u9876'));meta.append(m);}
   for(const tag of item.tags.slice(0,4)){meta.append(el('span','marker',\`#\${tag}\`));}
@@ -4261,7 +4310,7 @@ async function start(){
   await load();performance.mark('waymark-catalog-ready');promptShare();
 }
 start();
-`, "text/javascript; charset=utf-8", '"fddd5e32a9a716d79d7f9580956cd6907c0f90aa71d4a67fdd92926f91429306"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"d840919e792be386705d13c92e6e0dd895e06c918315939bb8a6be4ab74650b5"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
@@ -4799,7 +4848,11 @@ html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23
 @media(max-width:365px){
  .hero .palette-mobile-arrow{display:none}
 }
-`, "text/css; charset=utf-8", '"15bad27c29ffa6cd9843dc9a0fdf9fe21cb6c6ac8b2afb0cd9d4bf3e4512e55c"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+
+.card .archive-link{position:relative;z-index:1;color:var(--card-inset);font-weight:650;text-decoration:underline;text-underline-offset:2px}
+.card .archive-link::after{content:none}
+.card .archive-link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+`, "text/css; charset=utf-8", '"2965ad8463693e166855ac6b6f73ae08927d9885376a54fb0f83e66f84621e21"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>

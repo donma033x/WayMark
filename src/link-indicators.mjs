@@ -25,7 +25,7 @@ export function publicIPv4(text){
   return ![0,10,127].includes(a)&&a<224&&!(a===100&&b>=64&&b<=127)&&!(a===169&&b===254)&&!(a===172&&b>=16&&b<=31)&&!(a===192&&(b===168||b===0&&[0,2].includes(c)||b===88&&c===99))&&!(a===198&&([18,19].includes(b)||b===51&&c===100))&&!(a===203&&b===0&&c===113);
 }
 function publicIPv6(ip){return /^[23][0-9a-f]{3}:/i.test(ip)&&!/^2001:(?:0*:|db8:)|^2002:|^3fff:/i.test(ip);}
-async function bounded(response,max,keepPrefix=false){
+export async function bounded(response,max,keepPrefix=false){
   if(!response.body)return null;
   if(!keepPrefix&&Number(response.headers.get('content-length'))>max){await response.body.cancel();return null;}
   const reader=response.body.getReader(), chunks=[];let size=0;

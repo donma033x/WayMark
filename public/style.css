@@ -165,3 +165,7 @@ html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23
 @media(max-width:365px){
  .hero .palette-mobile-arrow{display:none}
 }
+
+.card .archive-link{position:relative;z-index:1;color:var(--card-inset);font-weight:650;text-decoration:underline;text-underline-offset:2px}
+.card .archive-link::after{content:none}
+.card .archive-link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}

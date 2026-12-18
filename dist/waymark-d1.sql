@@ -229,3 +229,14 @@ BEGIN
   )) WHERE value IS NOT NULL;
 END;
 INSERT INTO d1_migrations (name) VALUES ('0011_bookmark_change_audit.sql');
+
+-- 0012_link_audit_archive.sql
+-- Derived catalog metadata; existing audit history and bookmark rows stay intact.
+ALTER TABLE weekly_link_audit ADD COLUMN archive_url TEXT;
+CREATE TRIGGER clear_link_archive_on_bookmark_change
+AFTER UPDATE OF url,visibility ON bookmarks
+WHEN OLD.url<>NEW.url OR OLD.visibility<>NEW.visibility
+BEGIN
+  UPDATE weekly_link_audit SET archive_url=NULL WHERE bookmark_id=NEW.id;
+END;
+INSERT INTO d1_migrations (name) VALUES ('0012_link_audit_archive.sql');
