@@ -16,6 +16,7 @@
 <script src="/themes/registry.js"></script>
 <script type="module" src="/install.js"></script>
 <link rel="modulepreload" href="/address-choice.js">
+<link rel="modulepreload" href="/shared-link.js">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -69,6 +70,16 @@
   </main>
 </div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="link-audit-dialog" aria-labelledby="link-audit-title"><div class="form">
+  <header class="dialog-head"><h2 id="link-audit-title">死链巡检</h2><button type="button" class="iconbutton close" aria-label="关闭">×</button></header>
+  <p class="hint">约每周从服务器检查一次公网 HTTPS 主地址，含私密书签。不会检查内网、带凭据的地址、自定义端口或备用地址。</p>
+  <p id="link-audit-summary" role="status"></p><ul id="link-audit-issues"></ul>
+</div></dialog>
+<dialog id="share-dialog" aria-labelledby="share-title"><div class="form">
+  <header class="dialog-head"><h2 id="share-title">保存分享链接</h2><button type="button" class="iconbutton close" aria-label="关闭">×</button></header>
+  <p id="share-name"></p><p id="share-url" class="hint share-url"></p><p id="share-hint" class="hint"></p><p id="share-error" class="error" role="alert" hidden></p>
+  <div class="dialog-actions"><button id="share-cancel" type="button" class="button quiet">取消</button><button id="share-confirm" type="button" class="button primary">加入稍后读</button></div>
+</div></dialog>
 <dialog id="install-dialog" aria-labelledby="install-title"><div class="form"><header class="dialog-head"><h2 id="install-title">添加到主屏幕</h2><button class="iconbutton close" type="button" aria-label="关闭">×</button></header><p class="hint">iPhone 或 iPad：在 Safari 的分享菜单里选择「添加到主屏幕」。Android 或桌面：打开浏览器菜单，选择「安装应用」或「添加到主屏幕」（若浏览器支持）。路标需要联网，不会为离线使用保存私密书签。</p></div></dialog>
 <dialog id="login-dialog" aria-labelledby="login-title">
   <form id="login-form" class="form">
@@ -104,6 +115,7 @@
   <div class="form"><header class="dialog-head"><div><div class="section-label">书签管理</div><h2 id="tools-title">管理目录</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
     <button id="runtime-settings-open" class="button quiet" type="button">登录与 SSO 设置</button>
     <button id="group-access-open" class="button quiet" type="button">分组访问权限</button>
+    <button id="link-audit-open" class="button quiet" type="button">死链巡检</button>
     <button id="start-order" class="button quiet" type="button">开始排序</button>
     <div id="address-setting" class="tool-section"><h3>本次访问的打开方式</h3><label>默认地址类型<select id="address-choice"><option value="auto">自动选择</option><option value="primary">主地址</option><option value="home">家中 / 内网</option><option value="vpn">VPN</option><option value="other">其他</option></select></label><p class="hint">自动按打开路标时的网址判断家中或 VPN，不探测网络。可以在此手动覆盖，或在卡片上选择单个地址。没有匹配的备用网址时使用主地址。</p></div>
     <div class="tool-section"><h3>分享和备份</h3><p class="hint">公开分享只含公开书签，不含私密备注和备用网址。</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">导出公开书签</button><button id="export-owner" class="button quiet" type="button">下载完整备份</button></div></div>

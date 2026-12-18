@@ -54,3 +54,7 @@
 .ordering .card-controls .drag-handle{width:40px;padding:0}
 
 .more-cards{display:flex;margin:16px auto 0}
+
+.share-url{overflow-wrap:anywhere;max-height:8em;overflow:auto}
+
+#link-audit-issues{padding-left:1.3em;margin:0;display:grid;gap:8px;color:var(--sub)}#link-audit-issues a{text-decoration:underline;overflow-wrap:anywhere}

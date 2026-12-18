@@ -11,3 +11,5 @@ install.addEventListener('click',async()=>{
   guide.showModal();
 });
 guide.querySelector('.close').addEventListener('click',()=>guide.close());
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/share-worker.js').catch(()=>{});

@@ -1,3 +1,5 @@
+import {LINK_AUDIT_CRON,runLinkAudit,linkAuditReport} from './weekly-link-audit.mjs';
+import {sharedDraft} from '../public/shared-link.js';
 import {initialPage} from './initial-page.mjs';
 import {targetURL,updateIndicators,checkBookmarkNow,refreshBookmarkIcon,ICON_REFRESH_CRON,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
 import {claimsList,grantMatch} from './access.mjs';
@@ -373,6 +375,7 @@ async function api(request, env, url, settings) {
     if(['GET','HEAD'].includes(method))return favicon(request,env,id);
     if(method==='POST')return refreshFavicon(request,env,id);
   }
+  if(path==='/api/admin/link-audit'&&method==='GET'){await loginRequired(request,env);return json(await linkAuditReport(env.DB,epoch()));}
   if(path==='/api/admin/group-access'&&['GET','PUT'].includes(method))return groupAccess(request,env,url);
   if(path==='/api/read-later'||path.startsWith('/api/read-later/'))return readLater(request,env,path);
   if(path==='/api/admin/settings'&&['GET','PUT'].includes(method))return adminSettings(request,env,url,settings);
@@ -469,11 +472,32 @@ async function home(request,env,url){
     async element(el){const entry=await (await context)?.catalog;if(entry?.html){el.setAttribute('aria-busy','false');el.setInnerContent(entry.html,{html:true});}}
   }).transform(response);
 }
+async function shareTarget(request,env,url){
+  if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(request.headers.get('content-type')||''))fail(415,'分享格式不受支持。');
+  if(Number(request.headers.get('content-length'))>16000)fail(413,'分享内容过大。');
+  const reader=request.body?.getReader(),decoder=new TextDecoder();
+  let size=0,body='';
+  if(reader)for(;;){
+    const {value,done}=await reader.read();if(done)break;
+    size+=value.byteLength;if(size>16000){await reader.cancel();fail(413,'分享内容过大。');}
+    body+=decoder.decode(value,{stream:true});
+  }
+  const p=new URLSearchParams(body+decoder.decode());
+  const draft=sharedDraft({title:p.get('title'),text:p.get('text'),url:p.get('url')});
+  const homeURL=new URL('/',url), response=await home(new Request(homeURL,{headers:request.headers}),env,homeURL);
+  const data=JSON.stringify(draft).replace(/</g,'\\u003c');
+  return new HTMLRewriter().on('body',{element(el){el.prepend(`<script id="shared-draft" type="application/json">${data}</script>`,{html:true});}}).transform(response);
+}
 export default {
-  async scheduled(event,env){ await updateIndicators(env,Math.floor(event.scheduledTime/1000),fetch,event.cron===ICON_REFRESH_CRON); },
+  async scheduled(event,env){
+    const stamp=Math.floor(event.scheduledTime/1000);
+    if(event.cron===LINK_AUDIT_CRON)return runLinkAudit(env.DB,stamp);
+    return updateIndicators(env,stamp,fetch,event.cron===ICON_REFRESH_CRON);
+  },
   async fetch(request,env) {
     try {
       const url = new URL(request.url);
+      if(url.pathname==='/share-target'&&request.method==='POST')return await shareTarget(request,env,url);
       const oidcRoute=['/auth/oidc/start','/auth/oidc/callback'].includes(url.pathname);
       const apiRoute=url.pathname==='/api'||url.pathname.startsWith('/api/');
       if((url.pathname==='/'||url.pathname==='/index.html')&&['GET','HEAD'].includes(request.method))return await home(request,env,url);

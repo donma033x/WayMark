@@ -130,3 +130,13 @@ WITH previous AS MATERIALIZED (
 UPDATE bookmarks SET display_order=(SELECT position FROM previous WHERE previous.id=bookmarks.id);
 CREATE INDEX bookmark_manual_order ON bookmarks(group_name COLLATE NOCASE,display_order,title COLLATE NOCASE,id);
 INSERT INTO d1_migrations (name) VALUES ('0009_manual_order.sql');
+
+-- 0010_weekly_link_audit.sql
+CREATE TABLE weekly_link_audit(
+  bookmark_id TEXT PRIMARY KEY,
+  target TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('up','down','unknown','unsupported')),
+  checked_at INTEGER NOT NULL,
+  FOREIGN KEY(bookmark_id) REFERENCES bookmarks(id) ON DELETE CASCADE
+);
+INSERT INTO d1_migrations (name) VALUES ('0010_weekly_link_audit.sql');

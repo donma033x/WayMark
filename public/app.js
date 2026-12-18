@@ -1,4 +1,5 @@
 import {chooseAddress} from './address-choice.js';
+import {sharedDraft} from './shared-link.js';
 const landing=new URL(location.href);
 const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
 let urlPassword;
@@ -9,6 +10,30 @@ if(passwordURLParam){
   delete document.documentElement.dataset.passwordUrlParam;
   history.replaceState(null,'',landing.pathname+landing.search+landing.hash);
 }
+const shareKey='waymark-share-draft';
+function rememberShare(draft,confirmed=false){
+  try{if(draft)sessionStorage.setItem(shareKey,JSON.stringify({draft,confirmed,expires:Date.now()+15*60e3}));else sessionStorage.removeItem(shareKey);}catch{}
+}
+function stageShare(){
+  const source=document.getElementById('shared-draft'), fragment=new URLSearchParams(location.hash.slice(1));
+  const extension=fragment.has('waymark-share');
+  if(source||extension){
+    let draft=null;
+    try{draft=source?JSON.parse(source.textContent):sharedDraft({url:fragment.get('waymark-share'),title:fragment.get('title'),mode:fragment.get('save')});}catch{}
+    source?.remove();
+    // Shared URLs never go into a query string or an identity-provider redirect.
+    history.replaceState(null,'/', '/'+location.search);
+    rememberShare(draft);
+    return {draft,received:true};
+  }
+  try{
+    const saved=JSON.parse(sessionStorage.getItem(shareKey));
+    if(saved?.expires>Date.now())return {draft:sharedDraft(saved.draft),received:true,confirmed:saved.confirmed===true};
+    sessionStorage.removeItem(shareKey);
+  }catch{}
+  return {draft:null,received:false};
+}
+let pendingShare=stageShare();
 const $ = s => document.querySelector(s);
 const list = $('#results'), views = $('#views'), groups = $('#groups'), tags = $('#tags'), search = $('#search');
 const loadingTemplate=$('#loading-skeleton');
@@ -28,6 +53,7 @@ mediaReduced.addEventListener('change',()=>{if(!hasMotion())clearMotion();});
 function placeSkeleton(){if(!list.querySelector('.skeletons'))list.replaceChildren(loadingTemplate.content.cloneNode(true));}
 if(list.getAttribute('aria-busy')!=='false')placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
+const shareDialog=$('#share-dialog'), linkAuditDialog=$('#link-audit-dialog');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
 const groupAccessDialog=$('#group-access-dialog'),groupAccessForm=$('#group-access-form');
@@ -87,7 +113,7 @@ async function api(path,opts={}) {
 function clearPrivate(){
   version++; state.auth=false;state.viewer=false;clearInbox(); state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
-  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog])if(d.open)d.close();
+  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog,linkAuditDialog])if(d.open)d.close();
   editForm.reset(); editing=null; moving=null; orderMode=false; endDrag(); network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
 function setCatalog(data){
@@ -286,10 +312,52 @@ theme.addEventListener('click',()=>{paintAppearance();markReduced();appearanceDi
 packOptions.addEventListener('change',e=>{if(e.target.name==='theme-pack')applyAppearance('themePack',e.target.value);});
 modeOptions.addEventListener('change',e=>{if(e.target.name==='color-mode')applyAppearance('theme',e.target.value);});
 document.addEventListener('click',e=>{const b=e.target.closest('button:not(.tag):not(.navitem),#sso-entry');if(b&&!b.disabled)feedback(b);});
+function forgetShare(){
+  pendingShare={draft:null,received:false};
+  try{sessionStorage.removeItem(shareKey);}catch{}
+}
+function promptShare(){
+  if(!pendingShare.received||shareDialog.open)return;
+  const draft=pendingShare.draft, confirm=$('#share-confirm');
+  if(state.auth&&draft&&pendingShare.confirmed){void commitShare();return;}
+  $('#share-name').textContent=draft?.title||'';$('#share-url').textContent=draft?.url||'';
+  $('#share-error').hidden=true;confirm.hidden=!draft;
+  $('#share-hint').textContent=!draft?'没找到可保存的网页链接。':state.auth?'确认后只会保存到你的路标。':'请先登录管理帐号，分享链接会保留在此标签页。';
+  $('#share-cancel').textContent=draft?'取消':'关闭';
+  confirm.textContent=!state.auth?'登录后保存':draft?.mode==='bookmark'?'继续添加书签':'加入稍后读';
+  shareDialog.showModal();
+}
+function cancelShare(){forgetShare();shareDialog.close();}
+$('#share-cancel').addEventListener('click',cancelShare);
+shareDialog.querySelector('.close').addEventListener('click',cancelShare);
+shareDialog.addEventListener('cancel',()=>forgetShare());
+let savingShare=false;
+async function commitShare(){
+  const draft=pendingShare.draft, confirm=$('#share-confirm');if(!draft||savingShare)return;
+  if(!state.auth){
+    shareDialog.close();
+    if(!state.viewer){pendingShare.confirmed=true;rememberShare(draft,true);loginToggle.click();}
+    else{say('请退出分组访问，再以管理帐号登录。');forgetShare();}
+    return;
+  }
+  if(draft.mode==='bookmark'){
+    forgetShare();shareDialog.close();openEditor();
+    editForm.elements.url.value=draft.url;
+    editForm.elements.title.value=draft.title||new URL(draft.url).hostname;
+    return;
+  }
+  confirm.disabled=true;savingShare=true;
+  try{
+    const result=await api('read-later',{method:'POST',body:{url:draft.url}});
+    forgetShare();shareDialog.close();state.view='inbox';state.group=null;state.tag=null;render();loadInbox();say(result.already?'这条链接已在稍后读。':'已加入稍后读。');
+  }catch(e){pendingShare.confirmed=false;rememberShare(draft);promptShare();const error=$('#share-error');error.textContent=e.message;error.hidden=false;}
+  finally{confirm.disabled=false;savingShare=false;}
+}
+$('#share-confirm').addEventListener('click',commitShare);
 let toastTimer;
 function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;t.textContent='';},3000);}
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
-for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog,groupAccessDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
+for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog,groupAccessDialog,linkAuditDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
 const restoreEditScroll=pos=>{if(pos&&state.auth)window.scrollTo({left:pos.x,top:pos.y,behavior:'instant'});};
 editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;restoreEditScroll(editScroll);editScroll=null;});
@@ -303,7 +371,7 @@ loginToggle.addEventListener('click',async()=>{
 });
 loginForm.addEventListener('submit',async e=>{
   e.preventDefault();if(!state.passwordEnabled)return;const submit=loginForm.querySelector('[type=submit]');submit.disabled=true;error(loginForm);
-  try{await api('login'+location.search,{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('已登录。');}
+  try{await api('login'+location.search,{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('已登录。');promptShare();}
   catch(e){error(loginForm,e.message);loginForm.elements.password.select();}finally{submit.disabled=false;}
 });
 function visibilityHint(){
@@ -629,6 +697,21 @@ inboxForm.addEventListener('submit',async event=>{
   try{const result=await api('read-later',{method:'POST',body:{url}});inboxForm.reset();if(state.auth)await loadInbox();say(result.already?'这条链接已在稍后读。':'已加入稍后读。');}
   catch(err){if(state.auth)error(inboxForm,err.message);}finally{submit.disabled=false;}
 });
+let auditRevision=0;
+linkAuditDialog.addEventListener('close',()=>{auditRevision++;$('#link-audit-issues').replaceChildren();$('#link-audit-summary').textContent='';});
+$('#link-audit-open').addEventListener('click',async()=>{
+  if(!state.auth)return;
+  toolsDialog.close();const id=++auditRevision,summary=$('#link-audit-summary'),list=$('#link-audit-issues');
+  summary.textContent='正在读取巡检…';list.replaceChildren();linkAuditDialog.showModal();
+  try{
+    const {counts,issues}=await api('admin/link-audit');if(id!==auditRevision)return;
+    summary.textContent=`在线 ${counts.up} · 无法访问 ${counts.down} · 无法确认 ${counts.unknown} · 不支持 ${counts.unsupported} · 待检 ${counts.pending}`;
+    list.replaceChildren(...issues.map(item=>{
+      const row=el('li');const link=el('a','',item.title);link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
+      row.append(link,document.createTextNode(` · ${item.group} · ${item.visibility==='private'?'私密 · ':''}${item.status==='down'?'无法访问':'无法确认'}`));return row;
+    }));
+  }catch(err){if(id===auditRevision)summary.textContent=err.message;}
+});
 const accessFields=groupAccessForm.querySelector('fieldset');
 let accessVersion=0,accessData=[];
 function showGrants(){
@@ -677,15 +760,16 @@ async function start(){
     }catch(e){say(e.message);}
   }
   const initial=$('#initial-catalog');
-  if(initial){
+  if(initial&&pendingShare.received)initial.remove();
+  else if(initial){
     try{
       const data=JSON.parse(initial.textContent);
       if(Array.isArray(data.bookmarks)){
-        initial.remove();setCatalog(data);state.loaded=true;render();performance.mark('waymark-catalog-ready');return;
+        initial.remove();setCatalog(data);state.loaded=true;render();performance.mark('waymark-catalog-ready');promptShare();return;
       }
     }catch{/* The ordinary API is still available if bootstrapping fails. */}
     initial.remove();
   }
-  await load();performance.mark('waymark-catalog-ready');
+  await load();performance.mark('waymark-catalog-ready');promptShare();
 }
 start();
