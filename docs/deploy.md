@@ -37,3 +37,13 @@ npm run deploy
 第二条命令会打开浏览器。登录你的 Cloudflare 账户后回到终端；有多个账号时用 `npx wrangler whoami` 核对。若已有这个站点专用的 `waymark` 数据库，就跳过创建。库名不同先更新 `wrangler.jsonc` 中 `DB` 的 `database_name`。最后打开 `workers.dev` 地址，按 [第一次登录](../README.md#第一次登录) 设置密码。升级时保留原数据库，执行 `npm run deploy`。
 
 有自定义域名，可以到 Worker 的 **Settings → Domains & Routes → Add → Custom Domain** 添加，已经被其它服务使用的地址不要覆盖。
+
+### 安装到主屏幕
+
+在页脚点击「添加到主屏幕」，或使用系统浏览器菜单。Chrome/Edge 由浏览器提供安装入口；iPhone/iPad 在 Safari 分享菜单选择「添加到主屏幕」。安装后打开同一 HTTPS 站点，仍需联网。路标不使用 Service Worker 缓存书签、登录响应或私密数据。
+
+### 浏览器书签与自动选址
+
+在 Chrome 或 Edge 的书签管理器导出 HTML，再到路标「管理」选择该文件、目标分组和私密/公开。浏览器的文件夹会展开到一个分组，预览会统计重复项和跳过的非 HTTP(S) 链接。已有书签不会被覆盖，公开导入需再次确认。
+
+管理者默认使用自动选址：优先选与打开路标时同一主机名的备用网址；其次用当前入口识别家中 (RFC 1918、`.local`、`.lan`、`.home.arpa` 等) 或 VPN (Tailscale 的 `*.ts.net`、100.64.0.0/10 或 `.vpn`)；其他入口或没有对应备用网址时仍用主地址。不使用 IP 定位、Referer 或网络探测。通过同一个公网域名访问路标时，无法判断你是否在家或开启了 VPN。可在「管理」中覆盖本页的选择，也可在卡片上手动打开任一地址；访客没有备用网址权限。

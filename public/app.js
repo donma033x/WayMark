@@ -1,3 +1,5 @@
+import {parseBrowserBookmarks} from './browser-bookmarks.js';
+import {chooseAddress} from './address-choice.js';
 const landing=new URL(location.href);
 const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
 let urlPassword;
@@ -31,7 +33,7 @@ const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
 const runtimeDialog=$('#runtime-dialog'),runtimeForm=$('#runtime-form'),runtimeFields=$('#runtime-fields');
 const networkNames={home:'家中 / 内网',vpn:'VPN',other:'其他'};
-let network='primary', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
+let network='auto', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
 const addressFields=$('#alt-fields');
 for(const [mode,label] of Object.entries(networkNames)){
   const row=document.createElement('fieldset');row.className='tool-section';const legend=document.createElement('legend');legend.textContent=label;row.append(legend);
@@ -81,7 +83,7 @@ function clearPrivate(){
   version++; state.auth=false; state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
   for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog])if(d.open)d.close();
-  editForm.reset(); editing=null; moving=null; orderMode=false; network='primary'; resetImport(true); $('#address-list').replaceChildren();render();
+  editForm.reset(); editing=null; moving=null; orderMode=false; network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
 async function load(){
   const id=++version;
@@ -238,7 +240,7 @@ for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addr
 loginDialog.addEventListener('close',()=>loginForm.reset());
 editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());
-toolsDialog.addEventListener('close',()=>resetImport(true));
+toolsDialog.addEventListener('close',()=>{resetImport(true);resetBrowserImport(true);});
 moveDialog.addEventListener('close',()=>{moving=null;moveForm.reset();});
 loginToggle.addEventListener('click',async()=>{
   if(!state.auth){error(loginForm);loginDialog.showModal();(state.sso?$('#sso-entry'):loginForm.elements.password).focus();return;}
@@ -284,7 +286,7 @@ remove.addEventListener('click',async()=>{
   try{await api(`bookmarks/${editing.id}`,{method:'DELETE'});editDialog.close();await load();say('已删除书签。');}
   catch(e){await handleEditError(e);}finally{remove.disabled=false;submit.disabled=false;}
 });
-function chosenAddress(item){return state.auth&&network!=='primary'?item.alternates?.find(a=>a.mode===network)?.url||item.url:item.url;}
+function chosenAddress(item){return state.auth?chooseAddress(item,network,location.hostname):item.url;}
 function openAddresses(item){
   if(!state.auth)return;
   $('#address-title').textContent=item.title;
@@ -394,7 +396,7 @@ runtimeForm.addEventListener('submit',async e=>{
 });
 
 $('#start-order').addEventListener('click',()=>{toolsDialog.close();orderMode=true;state.view='all';state.group=null;state.tag=null;search.value='';activeIndex=-1;render();});
-$('#tools-toggle').addEventListener('click',()=>{error(toolsDialog);$('#address-choice').value=network;toolsDialog.showModal();});
+$('#tools-toggle').addEventListener('click',()=>{error(toolsDialog);$('#address-choice').value=network;$('#group-options').replaceChildren(...[...countGroups(state.items).keys()].sort(collator.compare).map(v=>{const o=el('option');o.value=v;return o;}));$('#browser-group').value=state.group??'';toolsDialog.showModal();});
 $('#address-choice').addEventListener('change',e=>{network=e.target.value;render();});
 const importInput=$('#import-file'), preserve=$('#import-public'), previewBox=$('#import-summary'), confirmImport=$('#import-commit');
 function resetImport(clearFile=false){importFile=null;importStamp=null;previewBox.hidden=true;previewBox.replaceChildren();confirmImport.hidden=true;if(clearFile){importInput.value='';preserve.checked=false;}}
@@ -430,6 +432,39 @@ confirmImport.addEventListener('click',async()=>{
   confirmImport.disabled=true;error(toolsDialog);
   try{const {added}=await api('import/commit',{method:'POST',body:{...importFile,stamp:importStamp}});resetImport(true);await load();say(`已导入 ${added} 条书签。`);}
   catch(e){resetImport();error(toolsDialog,e.message);}finally{confirmImport.disabled=false;}
+});
+const browserInput=$('#browser-file'), browserGroup=$('#browser-group'), browserVisibility=$('#browser-visibility'), browserSummary=$('#browser-summary'), browserCommit=$('#browser-commit');
+let browserPlan=null,browserPreviewVersion=0;
+function resetBrowserImport(clear=false){
+  browserPreviewVersion++;browserPlan=null;browserSummary.hidden=true;browserSummary.replaceChildren();browserCommit.hidden=true;
+  if(clear){browserInput.value='';browserGroup.value='';browserVisibility.value='private';}
+}
+for(const input of [browserInput,browserGroup,browserVisibility])input.addEventListener('input',()=>resetBrowserImport());
+$('#browser-preview').addEventListener('click',async e=>{
+  resetBrowserImport();error(toolsDialog);
+  const file=browserInput.files[0], group=browserGroup.value.trim(), visibility=browserVisibility.value;
+  if(!file||!group){error(toolsDialog,'请选择 HTML 文件并填写目标分组。');return;}
+  if(file.size>1400000){error(toolsDialog,'文件过大（最多 1.4 MB）。');return;}
+  const version=browserPreviewVersion;e.target.disabled=true;
+  try{
+    const {data,skipped}=parseBrowserBookmarks(await file.text(),{group,visibility});
+    const form={data,preservePublic:visibility==='public'};
+    const result=await api('import/preview',{method:'POST',body:form});
+    if(!toolsDialog.open||version!==browserPreviewVersion)return;
+    browserSummary.hidden=false;
+    browserSummary.append(el('p','import-row',`可导入 ${result.accepted} 条 · 跳过重复 ${result.duplicates.length} 条 · 跳过非网页链接 ${skipped} 条 · 格式错误 ${result.invalid.length} 条`));
+    for(const item of result.items)browserSummary.append(el('div','import-row',`${item.title} · ${item.group} · ${item.visibility==='private'?'私密':'公开'}`));
+    for(const bad of result.invalid.slice(0,8))browserSummary.append(el('p','import-row',`第 ${bad.row} 条：${bad.error}`));
+    if(result.accepted&&!result.invalid.length){browserPlan={...form,stamp:result.stamp};browserCommit.hidden=false;}
+    browserSummary.scrollIntoView({block:'center'});
+  }catch(err){if(version===browserPreviewVersion)error(toolsDialog,err.message);}finally{e.target.disabled=false;}
+});
+browserCommit.addEventListener('click',async()=>{
+  const plan=browserPlan;
+  if(!plan||plan.preservePublic&&!confirm('导入的书签将对所有访客可见。继续？'))return;
+  browserCommit.disabled=true;error(toolsDialog);
+  try{const {added}=await api('import/commit',{method:'POST',body:plan});resetBrowserImport(true);await load();say(`已导入 ${added} 条书签。`);}
+  catch(err){resetBrowserImport();error(toolsDialog,err.message);}finally{browserCommit.disabled=false;}
 });
 if(broadcast)broadcast.onmessage=()=>{clearPrivate();load();};
 window.addEventListener('pagehide',()=>{if(state.auth)clearPrivate();});

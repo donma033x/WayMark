@@ -2,7 +2,7 @@ import { build } from 'esbuild';
 import { readFile,readdir,mkdir,writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { extname,join } from 'node:path';
-const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml; charset=utf-8'};
+const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml; charset=utf-8','.webmanifest':'application/manifest+json; charset=utf-8','.png':'image/png'};
 const files={};
 async function walk(dir,prefix=''){
   for(const item of (await readdir(dir,{withFileTypes:true})).sort((a,b)=>a.name<b.name?-1:1)){
@@ -10,9 +10,10 @@ async function walk(dir,prefix=''){
     if(item.isDirectory()){await walk(path,web);continue;}
     const type=types[extname(item.name)];
     if(!item.isFile()||!type)throw new Error(`Unknown static asset type: ${web}`);
-    const body=await readFile(path,'utf8');
+    const binary=type==='image/png';
+    const body=await readFile(path);
     const tag=`"${createHash('sha256').update(body).digest('hex')}"`;
-    files[web]=[body,type,tag];
+    files[web]=[body.toString(binary?'base64':'utf8'),type,tag,binary];
   }
 }
 await walk('public');

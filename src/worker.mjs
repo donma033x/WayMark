@@ -15,7 +15,7 @@ const adminVerifier = /^[a-f\d]{32}\.[a-f\d]{64}$/;
 const security = {
   'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
   'X-Frame-Options':'DENY', 'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
-  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; manifest-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'Strict-Transport-Security':'max-age=31536000'
 };
 class Problem extends Error { constructor(status, message) { super(message); this.status = status; } }

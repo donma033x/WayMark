@@ -5,12 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="路标，一处简洁的书签导航。按分组、标签或搜索找到常用网站。">
 <title>路标 · 书签导航</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/pwa-180.png">
+<meta name="theme-color" content="#173326">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/themes/forest.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/themes/dawn.css">
 <link rel="stylesheet" href="/motion.css">
 <script src="/themes/registry.js"></script>
+<script type="module" src="/install.js"></script>
 <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -54,10 +58,11 @@
         </div></div>
       </template>
     </section>
-    <footer class="footer"><span>路标 · WAYMARK</span><a class="footer-profile" href="https://github.com/donma033x" target="_blank" rel="noopener noreferrer" aria-label="GitHub 主页" title="GitHub 主页"><img src="/github-mark.svg" width="17" height="17" alt=""></a></footer>
+    <footer class="footer"><span>路标 · WAYMARK</span><button type="button" id="install-app" class="button quiet" hidden>添加到主屏幕</button><a class="footer-profile" href="https://github.com/donma033x" target="_blank" rel="noopener noreferrer" aria-label="GitHub 主页" title="GitHub 主页"><img src="/github-mark.svg" width="17" height="17" alt=""></a></footer>
   </main>
 </div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="install-dialog" aria-labelledby="install-title"><div class="form"><header class="dialog-head"><h2 id="install-title">添加到主屏幕</h2><button class="iconbutton close" type="button" aria-label="关闭">×</button></header><p class="hint">iPhone 或 iPad：在 Safari 的分享菜单里选择「添加到主屏幕」。Android 或桌面：打开浏览器菜单，选择「安装应用」或「添加到主屏幕」（若浏览器支持）。路标需要联网，不会为离线使用保存私密书签。</p></div></dialog>
 <dialog id="login-dialog" aria-labelledby="login-title">
   <form id="login-form" class="form">
     <header class="dialog-head"><div><div class="section-label">私密空间</div><h2 id="login-title">登录路标</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
@@ -90,9 +95,10 @@
   <div class="form"><header class="dialog-head"><div><div class="section-label">书签管理</div><h2 id="tools-title">管理目录</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
     <button id="runtime-settings-open" class="button quiet" type="button">登录与 SSO 设置</button>
     <button id="start-order" class="button quiet" type="button">开始排序</button>
-    <div id="address-setting" class="tool-section"><h3>本次访问的打开方式</h3><label>默认地址类型<select id="address-choice"><option value="primary">主地址</option><option value="home">家中 / 内网</option><option value="vpn">VPN</option><option value="other">其他</option></select></label><p class="hint">仅影响这一次打开的页面。书签没有匹配的备用网址时仍打开主地址。</p></div>
+    <div id="address-setting" class="tool-section"><h3>本次访问的打开方式</h3><label>默认地址类型<select id="address-choice"><option value="auto">自动选择</option><option value="primary">主地址</option><option value="home">家中 / 内网</option><option value="vpn">VPN</option><option value="other">其他</option></select></label><p class="hint">自动按打开路标时的网址判断家中或 VPN，不探测网络。可以在此手动覆盖，或在卡片上选择单个地址。没有匹配的备用网址时使用主地址。</p></div>
     <div class="tool-section"><h3>分享和备份</h3><p class="hint">公开分享只含公开书签，不含私密备注和备用网址。</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">导出公开书签</button><button id="export-owner" class="button quiet" type="button">下载完整备份</button></div></div>
     <div class="tool-section"><h3>导入路标 JSON</h3><label>选择备份文件<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" class="motion-switch" role="switch" id="import-public">保留文件中的公开标记</label><p class="hint">默认导入为私密。重复网址会跳过，不覆盖现有书签。先预览，再写入。</p><button type="button" class="button quiet" id="import-preview">预览导入</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>确认导入</button></div>
+    <div class="tool-section"><h3>导入 Chrome / Edge 书签</h3><label>书签 HTML 文件<input type="file" id="browser-file" accept=".html,.htm,text/html"></label><div class="field-row"><label>目标分组<input id="browser-group" maxlength="40" list="group-options" placeholder="选择或新建分组"></label><label>可见范围<select id="browser-visibility"><option value="private">私密</option><option value="public">公开</option></select></label></div><p class="hint">浏览器文件夹展开到所选分组。只导入 HTTP(S) 链接，重复网址不覆盖。先预览再确认。</p><button type="button" id="browser-preview" class="button quiet">预览浏览器书签</button><div id="browser-summary" hidden></div><button type="button" id="browser-commit" class="button primary" hidden>确认导入浏览器书签</button></div>
     <p class="error" role="alert" hidden></p>
   </div>
 </dialog>

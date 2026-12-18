@@ -347,3 +347,29 @@ test('Optional proof video: render the actual interactions on the running Worker
   await page.locator('.card').last().hover();await page.waitForTimeout(670);
   const video=page.video();await ctx.close();await video.saveAs(join(path,'waymark-motion-proof.webm'));
 });
+
+test('mobile: add-to-home-screen guidance, manifest and safe Chrome/Edge HTML import',async t=>{
+  if(remote)return t.skip('Only local feature fixture');
+  const css=await req('/manifest.webmanifest');assert.equal(css.status,200);assert.match(css.headers.get('content-type'),/manifest|json/);
+  const manifest=await css.json();assert.equal(manifest.start_url,'/');assert.equal(manifest.display,'standalone');
+  for(const icon of manifest.icons){const r=await req(icon.src);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/image\/png/);assert.deepEqual(Array.from(new Uint8Array(await r.arrayBuffer()).slice(0,4)),[137,80,78,71]);}
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await page.goto(base);await page.getByRole('button',{name:'添加到主屏幕'}).click();await page.getByText(/iPhone 或 iPad/).waitFor();
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'pwa-mobile.png')});
+  await page.locator('#install-dialog .close').click();
+  const cookie=await login();await page.locator('#login-toggle').click();await page.locator('#login-form [name=password]').fill(pass);await page.locator('#password-submit').click();
+  await page.getByRole('button',{name:'管理',exact:true}).click();
+  const network=page.locator('#address-choice');assert.equal(await network.inputValue(),'auto');
+  await page.locator('#browser-group').fill('浏览器导入测试');
+  let requested=false;page.on('request',r=>{if(r.url().includes('never-loaded'))requested=true;});
+  const source=`<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>Folder</H3><DL><DT><A HREF="https://example.org/browser-import?a=1&amp;b=2">Imported &amp; safe<img src="https://never-loaded.example/"></A><DT><A HREF="https://example.org/browser-import?a=1&amp;b=2">Duplicate</A><DT><A HREF="javascript:void(0)">Ignore</A></DL></DL>`;
+  await page.locator('#browser-file').setInputFiles({name:'bookmarks.html',mimeType:'text/html',buffer:Buffer.from(source)});
+  await page.locator('#browser-preview').click();await page.getByText(/可导入 1 条 · 跳过重复 1 条 · 跳过非网页链接 1 条/).waitFor();
+  assert.equal(requested,false);
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'browser-import-mobile.png')});
+  await page.locator('#browser-commit').click();await page.getByText('已导入 1 条书签。').waitFor();
+  const owner=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks;
+  const item=owner.find(x=>x.title==='Imported & safe');assert.equal(item.group,'浏览器导入测试');assert.equal(item.visibility,'private');
+  assert.ok(!(await (await req('/api/bookmarks')).text()).includes('browser-import'));
+  await req(`/api/bookmarks/${item.id}`,{cookie,method:'DELETE'});await page.close();
+});
