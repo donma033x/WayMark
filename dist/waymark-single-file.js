@@ -1359,8 +1359,8 @@ function card(item, first) {
   let title = escape(item.title), letter = escape(Array.from(item.title)[0]?.toLocaleUpperCase() || "\xB7"), shade = [...item.title].reduce((n, c) => n + c.codePointAt(0), 0) % 5, badges = `${item.visibility === "private" ? '<span class="marker locked">\u79C1\u5BC6</span>' : ""}${Object.hasOwn(states, item.status) ? `<span class="marker service-mark" data-status="${item.status}"><span class="service-dot"></span>${states[item.status]}</span>` : ""}${item.pinned ? '<span class="marker locked">\u7F6E\u9876</span>' : ""}${item.tags.slice(0, 4).map((t) => `<span class="marker">#${escape(t)}</span>`).join("")}`;
   return `<article class="card" data-id="${escape(item.id)}" data-size="${sizes.has(item.size) ? item.size : "normal"}"><div class="card-head"><span class="badge" data-color="${shade}" aria-hidden="true">${letter}</span><div class="card-title"><h3${first ? ' elementtiming="waymark-first-bookmark"' : ""}><a href="${escape(url.href)}" target="_blank" rel="noopener noreferrer" title="${title}">${title}</a></h3><div class="domain">${escape(url.host)}</div></div></div>${item.description ? `<p title="${escape(item.description)}">${escape(item.description)}</p>` : ""}${badges ? `<div class="card-tail">${badges}</div>` : ""}</article>`;
 }
-function initialPage(data) {
-  let serialized = jsonText(data), inline = new TextEncoder().encode(serialized).byteLength <= MAX_INITIAL_BYTES, groups = /* @__PURE__ */ new Map();
+function initialPage(data, { inlineData = !0 } = {}) {
+  let serialized = inlineData ? jsonText(data) : "", inline = inlineData && new TextEncoder().encode(serialized).byteLength <= MAX_INITIAL_BYTES, groups = /* @__PURE__ */ new Map();
   for (let item of data.bookmarks)
     groups.has(item.group) || groups.set(item.group, []), groups.get(item.group).push(item);
   let shown = 0;
@@ -3072,8 +3072,8 @@ async function refreshFavicon(request, env, id) {
   let { status, bytes } = await refreshBookmarkIcon(env.DB, row, link.origin);
   return status === "conflict" && fail(409, "\u8FD9\u6761\u4E66\u7B7E\u5DF2\u66F4\u6539\uFF0C\u8BF7\u91CD\u8BD5\u3002"), json({ status, ...bytes ? { version: asHex(await sha(bytes)) } : {} });
 }
-async function bookmarkCatalog(request, env, url) {
-  let options = await loginOptions(env, url), owner = await authenticated(request, env, options), columns = `${baseColumns},check_enabled${owner ? ",private_note,alternate_json" : ""}`, viewer = owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
+async function bookmarkCatalog(request, env, url, { publicOnly = !1 } = {}) {
+  let options = await loginOptions(env, url), owner = !publicOnly && await authenticated(request, env, options), columns = `${baseColumns},check_enabled${owner ? ",private_note,alternate_json" : ""}`, viewer = publicOnly || owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
   viewer && (statement = statement.bind(await providerKey(options.sso), viewer.viewer_sub, viewer.viewer_groups));
   let [{ results }, { results: cached }, { results: health }] = await env.DB.batch([
     statement,
@@ -3113,7 +3113,7 @@ async function api(request, env, url, settings) {
   }
   if (path === "/api/bookmarks" && method === "GET") {
     let { data, headers } = await bookmarkCatalog(request, env, url);
-    return json(data, 200, headers);
+    return json(data, 200, { ...headers, Vary: "Cookie", "CDN-Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" });
   }
   if (path === "/api/order" && method === "POST") return move(request, env);
   if (["/api/import/preview", "/api/import/commit"].includes(path) && method === "POST") return importAction(request, env, path);
@@ -3151,15 +3151,18 @@ async function home(request, env, url) {
     let runtime = effectiveEnv(env, settings);
     return runtime[oidcGeneration] = settings.generation, runtime;
   }).catch(() => null), htmlURL = new URL("/", url), incoming = new Headers(request.headers);
-  for (let key of ["If-None-Match", "If-Modified-Since", "Range"]) incoming.delete(key);
+  for (let key of ["If-None-Match", "If-Modified-Since", "Range", "Cookie", "Authorization"]) incoming.delete(key);
   incoming.set("Accept-Encoding", "identity");
   let assetPromise = env.ASSETS.fetch(new Request(htmlURL, { method: request.method, headers: incoming })), context = settingsPromise.then((runtime) => {
     if (!runtime) return null;
     let param = passwordURLParam(runtime);
-    return url.searchParams.has(param) ? { param } : request.method === "HEAD" ? null : { catalog: bookmarkCatalog(request, runtime, url).then(({ data }) => ({ html: initialPage(data), count: data.bookmarks.length })).catch(() => null) };
+    if (url.searchParams.has(param)) return { param };
+    if (request.method === "HEAD") return null;
+    let hasSession = /(?:^|;\s*)__Host-waymark=/u.test(request.headers.get("Cookie") || "");
+    return { catalog: bookmarkCatalog(request, runtime, url, { publicOnly: !0 }).then(({ data }) => ({ html: initialPage(data, { inlineData: !hasSession }), count: data.bookmarks.length })).catch(() => null) };
   }), asset = await assetPromise, headers = new Headers(asset.headers);
   for (let [key, value] of Object.entries(security)) headers.set(key, value);
-  for (let key of ["ETag", "Last-Modified", "Content-Length", "Content-Encoding"]) headers.delete(key);
+  for (let key of ["ETag", "Last-Modified", "Content-Length", "Content-Encoding", "CF-Cache-Status", "Age"]) headers.delete(key);
   headers.set("Cache-Control", "private, no-store"), headers.set("CDN-Cache-Control", "no-store"), headers.set("Cloudflare-CDN-Cache-Control", "no-store"), headers.append("Vary", "Cookie");
   let response = new Response(asset.body, { status: asset.status, headers });
   if (request.method === "HEAD" || !asset.ok) return response;

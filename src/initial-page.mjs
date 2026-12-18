@@ -14,9 +14,9 @@ function card(item,first){
   const badges=`${item.visibility==='private'?'<span class="marker locked">私密</span>':''}${Object.hasOwn(states,item.status)?`<span class="marker service-mark" data-status="${item.status}"><span class="service-dot"></span>${states[item.status]}</span>`:''}${item.pinned?'<span class="marker locked">置顶</span>':''}${item.tags.slice(0,4).map(t=>`<span class="marker">#${escape(t)}</span>`).join('')}`;
   return `<article class="card" data-id="${escape(item.id)}" data-size="${sizes.has(item.size)?item.size:'normal'}"><div class="card-head"><span class="badge" data-color="${shade}" aria-hidden="true">${letter}</span><div class="card-title"><h3${first?' elementtiming="waymark-first-bookmark"':''}><a href="${escape(url.href)}" target="_blank" rel="noopener noreferrer" title="${title}">${title}</a></h3><div class="domain">${escape(url.host)}</div></div></div>${item.description?`<p title="${escape(item.description)}">${escape(item.description)}</p>`:''}${badges?`<div class="card-tail">${badges}</div>`:''}</article>`;
 }
-export function initialPage(data){
-  const serialized=jsonText(data);
-  const inline=new TextEncoder().encode(serialized).byteLength<=MAX_INITIAL_BYTES;
+export function initialPage(data,{inlineData=true}={}){
+  const serialized=inlineData?jsonText(data):'';
+  const inline=inlineData&&new TextEncoder().encode(serialized).byteLength<=MAX_INITIAL_BYTES;
   const groups=new Map();
   for(const item of data.bookmarks){
     if(!groups.has(item.group))groups.set(item.group,[]);

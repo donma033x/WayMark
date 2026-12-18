@@ -47,10 +47,13 @@ test('Guest HTML renders without JavaScript, hydrates without the startup API, a
     const login=await mf.dispatchFetch(base+'/api/login',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:JSON.stringify({password})});
     assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
     const owner=await mf.dispatchFetch(base+'/',{headers:{cookie,'if-none-match':'*'}});assert.equal(owner.status,200);
-    const ownerData=data(await owner.text());assert.equal(ownerData.authenticated,true);
+    const ownerSource=await owner.text();
+    assert.doesNotMatch(ownerSource,/owner-only|private-alternate\.demo\.site|initial-catalog/);assert.match(ownerSource,/aria-busy="false"/);
+    const ownerData=await (await mf.dispatchFetch(base+'/api/bookmarks',{headers:{cookie}})).json();assert.equal(ownerData.authenticated,true);
     const privateNote=ownerData.bookmarks.find(b=>b.id==='seed-github');assert.equal(privateNote.note,'owner-only note');assert.equal(ownerData.bookmarks.find(b=>b.id==='seed-mdn').title,'owner-only title');
     assert.equal(owner.headers.get('cache-control'),'private, no-store');
-    await guest({'if-none-match':'*'});await guest({cookie:'__Host-waymark='+ '0'.repeat(64)});
+    await guest({'if-none-match':'*'});
+    assert.doesNotMatch(await (await mf.dispatchFetch(base+'/',{headers:{cookie:'__Host-waymark='+ '0'.repeat(64)}})).text(),/owner-only|private-alternate\.demo\.site|initial-catalog/);
     const landing=await mf.dispatchFetch(base+'/?key=placeholder-not-to-echo');const raw=await landing.text();
     assert.match(raw,/data-password-url-param="key"/);assert.doesNotMatch(raw,/initial-catalog|placeholder-not-to-echo/);
     const head=await mf.dispatchFetch(base+'/',{method:'HEAD',headers:{cookie}});assert.equal(await head.text(),'');assert.equal(head.headers.get('cache-control'),'private, no-store');
@@ -67,5 +70,8 @@ test('Guest HTML renders without JavaScript, hydrates without the startup API, a
     await page.getByRole('searchbox').fill('harmless');assert.equal(await page.locator('.card').count(),1);
     assert.equal((await page.locator('.card h3 a').textContent()),marker);
     if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-hydrated-desktop.png'),animations:'disabled'});
+    await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByLabel('管理密码').fill(password);await page.locator('#password-submit').click();
+    await page.getByRole('button',{name:'管理',exact:true}).waitFor();
+    await page.reload();await page.getByRole('link',{name:'owner-only title',exact:true}).waitFor();
   }finally{await browser.close();await mf.dispose();}
 });

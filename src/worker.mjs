@@ -335,11 +335,11 @@ async function refreshFavicon(request,env,id){
   if(status==='conflict')fail(409,'这条书签已更改，请重试。');
   return json({status,...(bytes?{version:asHex(await sha(bytes))}:{})});
 }
-async function bookmarkCatalog(request,env,url){
+async function bookmarkCatalog(request,env,url,{publicOnly=false}={}){
   const options=await loginOptions(env,url);
-  const owner = await authenticated(request, env, options);
+  const owner = !publicOnly&&await authenticated(request, env, options);
   const columns = `${baseColumns},check_enabled${owner?',private_note,alternate_json':''}`;
-  const viewer=owner?null:await viewerSession(request,env,options);
+  const viewer=publicOnly||owner?null:await viewerSession(request,env,options);
   const filter=owner?'':`WHERE visibility='public'${viewer?` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})`:''}`;
   let statement=env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
   if(viewer)statement=statement.bind(await providerKey(options.sso),viewer.viewer_sub,viewer.viewer_groups);
@@ -394,7 +394,8 @@ async function api(request, env, url, settings) {
     return json({authenticated:false},200,{'Set-Cookie':cookie('',0)});
   }
   if(path==='/api/bookmarks'&&method==='GET'){
-    const {data,headers}=await bookmarkCatalog(request,env,url);return json(data,200,headers);
+    const {data,headers}=await bookmarkCatalog(request,env,url);
+    return json(data,200,{...headers,'Vary':'Cookie','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store'});
   }
   if (path==='/api/order' && method==='POST')return move(request,env);
   if (['/api/import/preview','/api/import/commit'].includes(path) && method==='POST')return importAction(request,env,path);
@@ -433,14 +434,14 @@ async function api(request, env, url, settings) {
   }
   fail(404, '没有找到这个接口。');
 }
-// The catalog has the same ACL and field projection as the JSON endpoint. No
-// variation of this HTML may enter a shared cache, even for signed-out users.
+// HTML always contains PUBLIC data only. Sessions use the authenticated JSON
+// endpoint for private rows and fields after the public first paint.
 async function home(request,env,url){
   const settingsPromise=readSettings(env.DB).then(settings=>{
     const runtime=effectiveEnv(env,settings);runtime[oidcGeneration]=settings.generation;return runtime;
   }).catch(()=>null);
   const htmlURL=new URL('/',url), incoming=new Headers(request.headers);
-  for(const key of ['If-None-Match','If-Modified-Since','Range'])incoming.delete(key);
+  for(const key of ['If-None-Match','If-Modified-Since','Range','Cookie','Authorization'])incoming.delete(key);
   incoming.set('Accept-Encoding','identity');
   const assetPromise=env.ASSETS.fetch(new Request(htmlURL,{method:request.method,headers:incoming}));
   const context=settingsPromise.then(runtime=>{
@@ -449,12 +450,13 @@ async function home(request,env,url){
     // URL-password landing still posts through the normal login path, before loading any data.
     if(url.searchParams.has(param))return {param};
     if(request.method==='HEAD')return null;
-    const catalog=bookmarkCatalog(request,runtime,url).then(({data})=>({html:initialPage(data),count:data.bookmarks.length})).catch(()=>null);
+    const hasSession=/(?:^|;\s*)__Host-waymark=/u.test(request.headers.get('Cookie')||'');
+    const catalog=bookmarkCatalog(request,runtime,url,{publicOnly:true}).then(({data})=>({html:initialPage(data,{inlineData:!hasSession}),count:data.bookmarks.length})).catch(()=>null);
     return {catalog};
   });
   const asset=await assetPromise, headers=new Headers(asset.headers);
   for(const [key,value] of Object.entries(security))headers.set(key,value);
-  for(const key of ['ETag','Last-Modified','Content-Length','Content-Encoding'])headers.delete(key);
+  for(const key of ['ETag','Last-Modified','Content-Length','Content-Encoding','CF-Cache-Status','Age'])headers.delete(key);
   headers.set('Cache-Control','private, no-store');headers.set('CDN-Cache-Control','no-store');
   headers.set('Cloudflare-CDN-Cache-Control','no-store');headers.append('Vary','Cookie');
   const response=new Response(asset.body,{status:asset.status,headers});
