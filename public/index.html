@@ -1,19 +1,22 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="auto">
+<html lang="zh-CN" data-theme-pack="forest" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="路标，一处简洁的书签导航。按分组、标签或搜索找到常用网站。">
 <title>路标 · 书签导航</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/themes/forest.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/themes/dawn.css">
+<script src="/themes/registry.js"></script>
 <script type="module" src="/app.js"></script>
 </head>
 <body>
 <header class="topbar"><div class="topinner">
   <a class="brand" href="/" aria-label="路标首页"><img width="34" height="34" src="/icon.svg" alt=""><span>路标<small>WAYMARK</small></span></a>
   <div class="topactions">
-    <button id="theme" class="iconbutton" type="button" aria-label="切换深浅主题" title="切换深浅主题"></button>
+    <button id="theme" class="iconbutton" type="button" aria-label="外观设置" title="外观设置" aria-haspopup="dialog"></button>
     <button id="login-toggle" class="button quiet" type="button">登录</button>
     <button id="tools-toggle" class="button quiet" type="button" hidden>管理</button>
     <button id="add-top" class="button primary" type="button" hidden>＋ 添加书签</button>
@@ -92,5 +95,15 @@
   <p class="error" role="alert" hidden></p><button type="submit" class="button primary">移动到分组</button>
 </form></dialog>
 <dialog id="address-dialog" aria-labelledby="address-title"><div class="form"><header class="dialog-head"><div><div class="section-label">链接打开方式</div><h2 id="address-title">选择地址</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header><div id="address-list" class="address-list"></div></div></dialog>
+<dialog id="theme-dialog" aria-labelledby="theme-title"><div class="form">
+  <header class="dialog-head"><div><div class="section-label">显示与阅读</div><h2 id="theme-title">外观设置</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+  <fieldset class="appearance-field"><legend>主题</legend><div id="pack-options" class="pack-options"></div></fieldset>
+  <fieldset class="appearance-field"><legend>明暗模式</legend><div id="mode-options" class="mode-options">
+    <label><input name="color-mode" type="radio" value="auto"><span>跟随系统</span></label>
+    <label><input name="color-mode" type="radio" value="light"><span>浅色</span></label>
+    <label><input name="color-mode" type="radio" value="dark"><span>深色</span></label>
+  </div></fieldset>
+  <p class="hint">外观偏好只保存在当前浏览器，不影响其他人。</p>
+</div></dialog>
 <noscript><p class="empty">此页面需要 JavaScript 才能显示书签。</p></noscript>
 </body></html>

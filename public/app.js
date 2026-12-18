@@ -20,6 +20,7 @@ const paths = {
   globe:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM2 12h20m-10-10a15 15 0 0 1 0 20 15 15 0 0 1 0-20z',
   lock:'M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4m-4 4v2',
   folder:'M3 6h7l2 2h9v11H3z',
+  palette:'M12 3a9 9 0 1 0 0 18h1.1a1.9 1.9 0 0 0 1.4-3.2 1.3 1.3 0 0 1 1-2.2H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Zm-4 7h.1m3-3h.1m4 1h.1m2 3h.1',
   moon:'M20.8 14.5A9 9 0 0 1 9.5 3.2 9 9 0 1 0 20.8 14.5Z',
   sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
   menu:'M4 5h16 M4 12h16 M4 19h16',
@@ -162,16 +163,32 @@ search.addEventListener('keydown',e=>{
   }
 });
 window.addEventListener('keydown', e=>{if(e.key==='/'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target.closest?.('input,textarea,select,button,[contenteditable]')&&!document.querySelector('dialog[open]')&&!orderMode){e.preventDefault();search.focus();}});
-const theme=$('#theme'), media=matchMedia('(prefers-color-scheme: dark)');
-try{const previous=localStorage.getItem('waymark-theme');if(['light','dark','auto'].includes(previous))document.documentElement.dataset.theme=previous;}catch{}
-function dark(){return document.documentElement.dataset.theme==='dark'||(document.documentElement.dataset.theme==='auto'&&media.matches);}
-function setThemeIcon(){theme.replaceChildren(icon(dark()?'sun':'moon',17));theme.setAttribute('aria-pressed',String(dark()));}
-media.addEventListener('change',setThemeIcon);setThemeIcon();
-theme.addEventListener('click',()=>{const next=dark()?'light':'dark';document.documentElement.dataset.theme=next;try{localStorage.setItem('waymark-theme',next);}catch{}setThemeIcon();});
+const theme=$('#theme'), appearanceDialog=$('#theme-dialog'), packOptions=$('#pack-options'), modeOptions=$('#mode-options');
+const modeNames={auto:'跟随系统',light:'浅色',dark:'深色'};
+const registry=window.WaymarkThemes;
+function paintAppearance(save=false){
+  const root=document.documentElement;
+  const entry=registry.apply(root.dataset.themePack,root.dataset.theme,save);
+  const artwork=$('.hero-art');if(artwork.getAttribute('src')!==entry.hero)artwork.src=entry.hero;
+  theme.title=`外观设置 · ${entry.name} · ${modeNames[root.dataset.theme]}`;
+  for(const radio of packOptions.querySelectorAll('input'))radio.checked=radio.value===entry.id;
+  for(const radio of modeOptions.querySelectorAll('input'))radio.checked=radio.value===root.dataset.theme;
+}
+for(const entry of registry.catalog){
+  const label=el('label','pack-choice'), input=el('input');input.type='radio';input.name='theme-pack';input.value=entry.id;
+  const tile=el('span','pack-tile');tile.dataset.themePack=entry.id;tile.dataset.theme='light';
+  const swatch=el('span','pack-swatch');swatch.setAttribute('aria-hidden','true');swatch.append(el('i'),el('i'),el('i'));
+  const text=el('span','pack-label');text.append(el('strong','',entry.name),el('small','',entry.description));
+  tile.append(swatch,text);label.append(input,tile);packOptions.append(label);
+}
+theme.replaceChildren(icon('palette',18));paintAppearance();
+theme.addEventListener('click',()=>{paintAppearance();appearanceDialog.showModal();});
+packOptions.addEventListener('change',e=>{if(e.target.name!=='theme-pack')return;document.documentElement.dataset.themePack=e.target.value;paintAppearance(true);});
+modeOptions.addEventListener('change',e=>{if(e.target.name!=='color-mode')return;document.documentElement.dataset.theme=e.target.value;paintAppearance(true);});
 let toastTimer;
 function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;t.textContent='';},3000);}
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
-for(const d of [loginDialog,editDialog,toolsDialog,moveDialog,addressDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
+for(const d of [loginDialog,editDialog,toolsDialog,moveDialog,addressDialog,appearanceDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
 editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());

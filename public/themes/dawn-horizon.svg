@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+<defs>
+ <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
+ <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>
+</defs>
+<path fill="url(#guide)" d="M0 0h1040v280H0z"/>
+<g transform="translate(35 145)" stroke="url(#beam)" stroke-width="1.1">
+ <path d="M-45 112Q67 72 124-36T249-18Q278 45 319 38M-45 93q122-33 175-127t119 8q31 57 70 55M-45 74q130-25 181-111t120 3q28 56 63 56M-45 55q137-17 187-93t120 0q25 53 57 53M-45 36q144-10 194-76t120 0q25 52 50 50M-45 17q150-1 198-58t120 2q25 49 46 46M-45-2q156 7 204-40t120 1q26 49 40 42"/>
+ <path d="M690 34Q740 38 798-40T1050 47M690 26q51 2 112-78t248 83M690 18q54-1 118-80t242 77M690 10q57-4 124-83t236 73M690 2q60-7 128-85t232 65M690-6q63-10 134-88t226 60M690-14q65-13 139-92t221 55"/>
+</g>
+<g fill="#b75c34"><circle cx="179" cy="95" r="2.4"/><circle cx="873" cy="63" r="3"/><circle cx="90" cy="237" r="2"/></g>
+</svg>

@@ -138,7 +138,9 @@ test('Chromium mobile: no horizontal overflow, readable cards, filter and dark m
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-mobile.png'),fullPage:true,animations:'disabled'});
   await page.getByRole('button',{name:/工具/}).click();assert.equal(await page.locator('.card').count(),2);
-  await page.getByRole('button',{name:'切换深浅主题'}).click();
+  await page.getByRole('button',{name:'外观设置'}).click();
+  await page.getByRole('dialog').getByText('深色',{exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'关闭'}).click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
@@ -241,4 +243,42 @@ test('Browser covers keyboard ranking/open, mixed card sizes, private note + add
   const guest=await browser.newPage();await guest.goto(base);await guest.getByRole('link',{name:data.title,exact:true}).waitFor();assert.equal(await guest.getByText('QA only note on public card').count(),0);assert.equal(await guest.getByText('QA Compact').count(),0);assert.equal(await guest.getByRole('link',{name:data.title,exact:true}).getAttribute('href'),data.url);await guest.close();
   for(const id of [one,two,imported.id])assert.equal((await req(`/api/bookmarks/${id}`,{cookie,method:'DELETE'})).status,200);
   await req('/api/logout',{method:'POST',cookie});await page.close();
+});
+
+test('Theme packs: original default, Dawn switch, separate saved color mode, and both layouts fit 1280/390/320',async()=>{
+  const issues=[];
+  for(const width of [1280,390,320]){
+    const page=await browser.newPage({viewport:{width,height:width>=720?920:844},colorScheme:'light',isMobile:width<720,hasTouch:width<720,deviceScaleFactor:1});
+    page.on('pageerror',e=>issues.push(e.message));
+    await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+    const html=page.locator('html');
+    assert.equal(await html.getAttribute('data-theme-pack'),'forest');
+    assert.equal(await html.getAttribute('data-theme'),'auto');
+    assert.equal(await page.locator('body').evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(245, 246, 240)');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,`waymark-theme-forest-${width}.png`),fullPage:true,animations:'disabled'});
+    await page.getByRole('button',{name:'外观设置'}).click();const dialog=page.getByRole('dialog');
+    if(width===1280){await dialog.getByRole('radio',{name:/松林/}).focus();await page.keyboard.press('ArrowRight');}else await dialog.getByText('曙光',{exact:true}).click();
+    assert.equal(await html.getAttribute('data-theme-pack'),'dawn');
+    assert.equal(await page.locator('body').evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(246, 246, 245)');
+    assert.ok(await page.locator('.hero-art').evaluate(img=>img.complete&&img.naturalWidth>0||!img.complete));
+    if(process.env.WAYMARK_SHOTS&&width===390)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-theme-switcher-390.png'),animations:'disabled'});
+    await dialog.getByRole('button',{name:'关闭'}).click();await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+    assert.equal(await html.getAttribute('data-theme-pack'),'dawn');assert.equal(await page.locator('.hero-art').getAttribute('src'),'/themes/dawn-horizon.svg');
+    await page.locator('.hero-art').evaluate(img=>img.decode());
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    assert.equal(await page.locator('.card').count(),7);
+    if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,`waymark-theme-dawn-${width}.png`),fullPage:true,animations:'disabled'});
+    if(width===390){
+      await page.getByRole('button',{name:'外观设置'}).click();await dialog.getByText('深色',{exact:true}).click();await dialog.getByRole('button',{name:'关闭'}).click();
+      await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+      assert.equal(await html.getAttribute('data-theme'),'dark');assert.equal(await html.getAttribute('data-theme-pack'),'dawn');
+      assert.equal(await page.locator('body').evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(21, 21, 20)');
+      if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-theme-dawn-dark-390.png'),fullPage:true,animations:'disabled'});
+      await page.getByRole('button',{name:'外观设置'}).click();await dialog.getByText('松林',{exact:true}).click();await dialog.getByRole('button',{name:'关闭'}).click();
+      assert.equal(await html.getAttribute('data-theme-pack'),'forest');assert.equal(await html.getAttribute('data-theme'),'dark');
+    }
+    await page.close();
+  }
+  assert.deepEqual(issues,[]);
 });

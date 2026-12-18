@@ -117,6 +117,18 @@ D1 与 Worker 分开保留。回滚时在 Cloudflare 的 Deployments 里回滚 W
 - 卡片支持紧凑、标准和宽卡。可为公开卡片保存仅登录可读的私密备注，以及家中、VPN、其他三种可选的备用地址。访客只收到主地址。当前访问可手动选择备用类型，也可以逐卡选择；不扫描内网，不代理，也不向其他站点发送备注或网址。
 - 「导出公开书签」是默认分享方式。完整备份含私密记录、备注和备用地址，无服务器凭据；请仅私下保管。路标支持自己的版本 1 JSON，不直接解析 Sun-Panel ZIP。导入默认私密、先预览，网址重复时跳过、不覆盖；若想恢复公开状态，需明确勾选并确认。备份中有公开记录不代表导入以后一定要公开。
 
+## 外观主题
+
+点右上角的外观按钮，选「松林」（原有默认主题）或「曙光」，再独立选择系统、浅色或深色。选择只保存在当前浏览器，不写入账号或数据库。
+
+自建站点可以扩展主题，无需改 Worker、D1、页面组件或安全策略：
+
+1. 在 `public/themes/` 新建 CSS，以 `[data-theme-pack="你的主题ID"]` 设定语义变量。可从 `forest.css` 看基础 token：页面/表面、文字/边框、交互强调色、书签卡片、焦点、圆角、阴影，以及五组缩略图色。用 `[data-theme="dark"]` 和系统深色媒体查询再覆盖一套 token。
+2. 在 `public/index.html` 加载该 CSS；在 `public/themes/registry.js` 加一条 `{id, name, description, hero}`。`hero` 建议填 `public` 下的本地图片路径，例如 `/orbit.svg`。更改第一个主题可改新访客默认值；已保存的有效选择仍保留。
+3. 检查 320 px、390 px 和桌面宽度，验证键盘选择、浅/深色对比度、标记可读性与减少动画设置。主题只改外观，不改变链接可见范围。
+
+[DawnUI 组件合集](https://dawnuix.vercel.app/components/) 可作为后续挑选交互的参考，例如分类胶囊、菜单与导航、卡片与列表。Waymark 的「曙光」借鉴其黑白视觉、克制的暖色点缀和清晰的选择态，CSS、交互与图案均重新编写，没有引入 DawnUI 源码或素材。[DawnUI 许可证](https://github.com/csuyincs-creator/dawnui/blob/main/LICENSE.md) 为 PolyForm Noncommercial 1.0.0；如需直接复用原组件，须先核对非商业用途和保留许可声明等条件，商业用途应先取得作者授权。
+
 ## 参考
 
 - [WebStack](https://github.com/WebStackPage/WebstackPage.github.io)：以分组和卡片作为目录主线。
