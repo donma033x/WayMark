@@ -1,5 +1,21 @@
 const $ = s => document.querySelector(s);
 const list = $('#results'), views = $('#views'), groups = $('#groups'), tags = $('#tags'), search = $('#search');
+const loadingTemplate=$('#loading-skeleton');
+const mediaReduced=matchMedia('(prefers-reduced-motion: reduce)');
+const feedbackAnimations=new Map();
+function hasMotion(){return !mediaReduced.matches&&document.documentElement.dataset.motion!=='reduce';}
+function feedback(element){
+  if(!hasMotion()||!element?.animate)return;
+  feedbackAnimations.get(element)?.cancel();
+  const bounce=element.animate([{scale:'0.965'},{scale:'1.035',offset:0.56},{scale:'1'}],{duration:245,easing:'cubic-bezier(.2,.75,.25,1)'});
+  feedbackAnimations.set(element,bounce);
+  const clear=()=>{if(feedbackAnimations.get(element)===bounce)feedbackAnimations.delete(element);};
+  bounce.onfinish=clear;bounce.oncancel=clear;
+}
+function clearMotion(){for(const animation of feedbackAnimations.values())animation.cancel();feedbackAnimations.clear();document.documentElement.classList.remove('motion-theme');}
+mediaReduced.addEventListener('change',()=>{if(!hasMotion())clearMotion();});
+function placeSkeleton(){if(!list.querySelector('.skeletons'))list.replaceChildren(loadingTemplate.content.cloneNode(true));}
+placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
@@ -70,7 +86,7 @@ function button(className, text, pressed, handler, iconName, count) {
   const b=el('button',className);b.type='button';b.setAttribute('aria-pressed',String(pressed));
   if(iconName){const holder=el('span');holder.append(icon(iconName,15));b.append(holder);}
   b.append(el('span','',text)); if(count!==undefined)b.append(el('b','',count));
-  b.addEventListener('click',()=>{handler();const active=b.parentElement?b:[...document.querySelectorAll(`.${className}`)].find(q=>q.textContent===b.textContent);active?.focus({preventScroll:true});});return b;
+  b.addEventListener('click',()=>{handler();const active=b.parentElement?b:[...document.querySelectorAll(`.${className}`)].find(q=>q.textContent===b.textContent);active?.focus({preventScroll:true});feedback(active);});return b;
 }
 function card(item){
   const box=el('article','card'), head=el('div','card-head');box.dataset.size=item.size||'normal';box.dataset.id=item.id;
@@ -130,7 +146,7 @@ function render(){
   $('#results-title').textContent=state.group||choices.find(v=>v[0]===state.view)?.[1]||'全部书签';
   $('#results-count').textContent=state.loaded&&!state.error?`${matches.length} 个链接`:'';
   list.setAttribute('aria-busy',String(!state.loaded));
-  if(!state.loaded){list.replaceChildren(el('p','empty','正在加载书签…'));return;}
+  if(!state.loaded){placeSkeleton();return;}
   if(state.error){const p=el('div','empty',state.error+' '), b=el('button','button','重试');b.addEventListener('click',load);p.append(b);list.replaceChildren(p);return;}
   if(!matches.length){list.replaceChildren(el('p','empty',terms.length||state.tag?'没有匹配的书签。试试换个关键词或标签。':state.view==='private'?'还没有私密书签。可以从「添加书签」开始。':'这个分组还没有书签。'));return;}
   if(terms.length){const grid=el('div','grid');grid.append(...matches.map(card));list.replaceChildren(grid);paintActive();return;}
@@ -165,7 +181,25 @@ search.addEventListener('keydown',e=>{
 window.addEventListener('keydown', e=>{if(e.key==='/'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target.closest?.('input,textarea,select,button,[contenteditable]')&&!document.querySelector('dialog[open]')&&!orderMode){e.preventDefault();search.focus();}});
 const theme=$('#theme'), appearanceDialog=$('#theme-dialog'), packOptions=$('#pack-options'), modeOptions=$('#mode-options');
 const modeNames={auto:'跟随系统',light:'浅色',dark:'深色'};
-const registry=window.WaymarkThemes;
+const registry=window.WaymarkThemes, motionSwitch=$('#reduce-motion');
+let themeMotionTimer;
+function applyAppearance(key,value){
+  const root=document.documentElement;
+  if(root.dataset[key]===value)return;
+  if(hasMotion()){
+    root.classList.add('motion-theme');
+    // Establish the previous colors before changing tokens so CSS can interpolate them.
+    getComputedStyle(document.body).backgroundColor;
+    clearTimeout(themeMotionTimer);themeMotionTimer=setTimeout(()=>root.classList.remove('motion-theme'),420);
+  }
+  root.dataset[key]=value;paintAppearance(true);
+}
+function markReduced(){motionSwitch.checked=document.documentElement.dataset.motion==='reduce';}
+motionSwitch.addEventListener('change',()=>{
+  const root=document.documentElement;
+  if(motionSwitch.checked){root.dataset.motion='reduce';clearMotion();}else delete root.dataset.motion;
+  try{localStorage.setItem('waymark-reduced-motion',motionSwitch.checked?'yes':'no');}catch{}
+});
 function paintAppearance(save=false){
   const root=document.documentElement;
   const entry=registry.apply(root.dataset.themePack,root.dataset.theme,save);
@@ -182,9 +216,10 @@ for(const entry of registry.catalog){
   tile.append(swatch,text);label.append(input,tile);packOptions.append(label);
 }
 theme.replaceChildren(icon('palette',18));paintAppearance();
-theme.addEventListener('click',()=>{paintAppearance();appearanceDialog.showModal();});
-packOptions.addEventListener('change',e=>{if(e.target.name!=='theme-pack')return;document.documentElement.dataset.themePack=e.target.value;paintAppearance(true);});
-modeOptions.addEventListener('change',e=>{if(e.target.name!=='color-mode')return;document.documentElement.dataset.theme=e.target.value;paintAppearance(true);});
+theme.addEventListener('click',()=>{paintAppearance();markReduced();appearanceDialog.showModal();});
+packOptions.addEventListener('change',e=>{if(e.target.name==='theme-pack')applyAppearance('themePack',e.target.value);});
+modeOptions.addEventListener('change',e=>{if(e.target.name==='color-mode')applyAppearance('theme',e.target.value);});
+document.addEventListener('click',e=>{const b=e.target.closest('button:not(.tag):not(.navitem),#sso-entry');if(b&&!b.disabled)feedback(b);});
 let toastTimer;
 function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;t.textContent='';},3000);}
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}

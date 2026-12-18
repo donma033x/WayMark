@@ -1,6 +1,6 @@
 {
   "name": "waymark-nav",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "路标 Waymark：Cloudflare Workers + D1 书签导航",
   "directories": {
     "test": "tests"

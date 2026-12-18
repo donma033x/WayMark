@@ -1,0 +1,43 @@
+/* Independently authored Waymark feedback. A preference in the page and the OS each suppress motion. */
+:root{--motion-fast:135ms;--motion-theme-speed:285ms;--motion-snap:cubic-bezier(.2,.75,.28,1);--motion-theme-ease:cubic-bezier(.24,.7,.27,1)}
+.button,.iconbutton,.edit-button,.navitem,.tag{transition:scale var(--motion-fast) var(--motion-snap),background-color var(--motion-fast),border-color var(--motion-fast)}
+.button:active,.iconbutton:active,.edit-button:active,.navitem:active,.tag:active{scale:.965}
+html[data-theme-pack] .card{transition:transform 200ms var(--motion-snap),box-shadow 200ms var(--motion-snap),border-color 170ms var(--motion-snap)}
+html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(0) scale(.985)}
+.card .open-arrow{transition:transform 185ms var(--motion-snap)}
+@media(hover:hover) and (pointer:fine){
+ html[data-theme-pack] .results:not(.ordering) .card:hover{transform:translateY(-4px)}
+ .results:not(.ordering) .card:hover .open-arrow{transform:translate(2px,-2px)}
+ html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(0) scale(.985)}
+}
+.results.ordering .card{transform:none!important}
+.search{transition:box-shadow 230ms var(--motion-snap),border-color 200ms var(--motion-snap)}
+.search:focus-within{border-color:var(--focus);box-shadow:0 0 0 5px color-mix(in srgb,var(--focus) 18%,transparent),var(--shadow)}
+#search-icon{display:grid;transition:transform 220ms var(--motion-snap),color 160ms var(--motion-snap)}
+.search:focus-within #search-icon{transform:scale(1.12);color:var(--accent-text)}
+.motion-switch{appearance:none;display:inline-grid!important;align-items:center;width:36px!important;height:22px!important;min-width:36px;margin:0;flex:none;padding:0;position:relative;border:1px solid var(--line);border-radius:999px;background:var(--chip);box-shadow:inset 0 0 0 1px #0000000a;cursor:pointer;transition:background-color 165ms var(--motion-snap),border-color 165ms var(--motion-snap)}
+.motion-switch::before{content:'';width:14px;height:14px;border-radius:50%;position:absolute;inset-inline-start:3px;background:var(--sub);transform:translateX(0);transition:transform 235ms cubic-bezier(.25,1.25,.35,1),background-color 150ms}
+.motion-switch:checked{background:var(--accent);border-color:var(--accent)}
+.motion-switch:checked::before{transform:translateX(14px);background:var(--on-accent)}
+.form .motion-preference{min-height:32px;padding-inline:2px}
+.motion-theme :is(body,.topbar,.hero,.button,.iconbutton,.navitem,.tag,.search,.card,dialog,.pack-tile,.mode-options,.marker){transition:background-color var(--motion-theme-speed) var(--motion-theme-ease),color var(--motion-theme-speed) var(--motion-theme-ease),border-color var(--motion-theme-speed) var(--motion-theme-ease),box-shadow var(--motion-theme-speed) var(--motion-theme-ease)}
+.motion-theme .hero-art{animation:waymark-art-in 330ms var(--motion-snap) both}
+@keyframes waymark-art-in{from{opacity:0;transform:translateY(4px)}to{transform:translateY(0)}}
+.skeletons{opacity:1;animation:waymark-placeholder-in 160ms ease-out 120ms both;pointer-events:none}
+@keyframes waymark-placeholder-in{from{opacity:0}to{opacity:1}}
+.skeleton-line,.skeleton-card :is(i,.skeleton-tile){display:block;border-radius:6px;background:color-mix(in srgb,var(--faint) 15%,var(--paper));height:9px}
+.skeleton-line.section-placeholder{width:75px;margin:14px 0 9px}
+.skeleton-card{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:9px;border:1px solid var(--line);padding:13px;border-radius:var(--radius-card);background:var(--paper);min-height:112px;overflow:hidden;position:relative}
+.skeleton-card::after{position:absolute;inset:0;content:'';background:linear-gradient(105deg,transparent 16%,color-mix(in srgb,var(--paper) 44%,transparent) 47%,transparent 80%);transform:translateX(-100%);animation:waymark-skeleton-sweep 1.6s ease-in-out .22s 3}
+.skeleton-card:nth-child(2)::after{animation-delay:.35s}.skeleton-card:nth-child(3)::after{animation-delay:.49s}
+.skeleton-card .skeleton-tile{width:34px;height:34px;border-radius:9px}.skeleton-copy{display:grid;gap:6px}.skeleton-copy i:first-child{width:70%;height:11px}.skeleton-copy i:nth-child(2){width:49%;height:7px}.skeleton-card>i{grid-column:1 / -1;width:82%;height:8px;align-self:start}
+@keyframes waymark-skeleton-sweep{to{transform:translateX(100%)}}
+@media(max-width:1050px){.skeleton-card:nth-child(3){display:none}}
+@media(max-width:350px){.skeleton-card:nth-child(2){display:none}}
+:root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+:root[data-motion="reduce"] .card, :root[data-motion="reduce"] .card .open-arrow, :root[data-motion="reduce"] #search-icon{transform:none!important}
+:root[data-motion="reduce"] :is(.button,.iconbutton,.edit-button,.navitem,.tag){scale:1!important}
+@media(prefers-reduced-motion:reduce){
+ html[data-theme-pack] .card,html[data-theme-pack] .card .open-arrow,#search-icon{transform:none!important}
+ :is(.button,.iconbutton,.edit-button,.navitem,.tag){scale:1!important}
+}

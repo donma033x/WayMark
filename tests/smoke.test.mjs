@@ -260,7 +260,7 @@ test('Theme packs: original default, Dawn switch, separate saved color mode, and
     await page.getByRole('button',{name:'外观设置'}).click();const dialog=page.getByRole('dialog');
     if(width===1280){await dialog.getByRole('radio',{name:/松林/}).focus();await page.keyboard.press('ArrowRight');}else await dialog.getByText('曙光',{exact:true}).click();
     assert.equal(await html.getAttribute('data-theme-pack'),'dawn');
-    assert.equal(await page.locator('body').evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(246, 246, 245)');
+    await page.waitForFunction(()=>getComputedStyle(document.body).backgroundColor==='rgb(246, 246, 245)');
     assert.ok(await page.locator('.hero-art').evaluate(img=>img.complete&&img.naturalWidth>0||!img.complete));
     if(process.env.WAYMARK_SHOTS&&width===390)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-theme-switcher-390.png'),animations:'disabled'});
     await dialog.getByRole('button',{name:'关闭'}).click();await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
@@ -281,4 +281,63 @@ test('Theme packs: original default, Dawn switch, separate saved color mode, and
     await page.close();
   }
   assert.deepEqual(issues,[]);
+});
+
+test('Motion: loading skeleton, press and focus feedback in both themes, and OS/site reduced-motion',async()=>{
+  for(const [width,pack] of [[1100,'forest'],[1100,'dawn'],[390,'forest'],[390,'dawn']]){
+    const page=await browser.newPage({viewport:{width,height:760},colorScheme:'light',reducedMotion:'no-preference',isMobile:width<700,hasTouch:width<700});
+    let unblock;const barrier=new Promise(r=>{unblock=r;});
+    await page.route('**/api/bookmarks',async r=>{await barrier;await r.continue();},{times:1});
+    if(pack==='dawn')await page.addInitScript(()=>localStorage.setItem('waymark-theme-pack','dawn'));
+    await page.goto(base,{waitUntil:'domcontentloaded'});
+    assert.equal(await page.locator('#results').getAttribute('aria-busy'),'true');
+    const loader=page.locator('.skeleton-card').first();await loader.waitFor();
+    assert.match(await loader.evaluate(x=>getComputedStyle(x,'::after').animationName),/waymark-skeleton-sweep/);
+    if(process.env.WAYMARK_SHOTS&&width===390&&pack==='dawn'){
+      await page.waitForFunction(()=>parseFloat(getComputedStyle(document.querySelector('.skeletons')).opacity)>0.9);
+      await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-motion-live-skeleton.png')});
+    }
+    unblock();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();assert.equal(await page.locator('#results').getAttribute('aria-busy'),'false');assert.equal(await page.locator('.skeleton-card').count(),0);
+    const search=page.locator('#search');await search.focus();
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#search-icon')).transform.includes('1.12'));
+    if(process.env.WAYMARK_SHOTS&&width===390&&pack==='dawn')await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-motion-live-focus.png')});
+    if(width===1100){
+      const card=page.locator('.card').first();await card.hover();
+      await page.waitForFunction(()=>new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.card')).transform).m42<-3);
+    }
+    const tag=page.getByRole('button',{name:'# 文档',exact:true});await tag.click();
+    await page.waitForFunction(()=>{const hit=[...document.querySelectorAll('button.tag')].find(x=>x.textContent==='# 文档');return hit?.getAnimations().some(a=>a.effect.getKeyframes().some(k=>k.scale==='1.035'));});
+    assert.equal(await tag.getAttribute('aria-pressed'),'true');
+    const outer=page.locator('html');await page.getByRole('button',{name:'外观设置'}).click();const dialog=page.getByRole('dialog');
+    await dialog.getByText('深色',{exact:true}).click();assert.match(await outer.getAttribute('class'),/motion-theme/);
+    await dialog.getByLabel('减少动画').check();assert.equal(await outer.getAttribute('data-motion'),'reduce');
+    await dialog.getByRole('button',{name:'关闭'}).click();await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+    assert.equal(await outer.getAttribute('data-motion'),'reduce');await page.getByRole('button',{name:'# 文档',exact:true}).click();
+    assert.equal(await page.getByRole('button',{name:'# 文档',exact:true}).evaluate(el=>el.getAnimations().length),0);
+    assert.equal(await page.locator('#search-icon').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+    await page.close();
+  }
+  const reduced=await browser.newPage({viewport:{width:390,height:760},reducedMotion:'reduce',colorScheme:'light'});
+  let unblockReduced;const stop=new Promise(r=>{unblockReduced=r;});await reduced.route('**/api/bookmarks',async r=>{await stop;await r.continue();},{times:1});await reduced.goto(base,{waitUntil:'domcontentloaded'});
+  await reduced.locator('.skeleton-card').first().waitFor();assert.equal(await reduced.locator('.skeleton-card').first().evaluate(el=>getComputedStyle(el,'::after').animationName),'none');unblockReduced();
+  await reduced.getByRole('link',{name:'GitHub',exact:true}).waitFor();await reduced.getByRole('button',{name:'# 文档',exact:true}).click();
+  assert.equal(await reduced.getByRole('button',{name:'# 文档',exact:true}).evaluate(el=>el.getAnimations().length),0);
+  await reduced.getByRole('button',{name:'外观设置'}).click();await reduced.getByRole('dialog').getByText('曙光',{exact:true}).click();assert.ok(!(await reduced.locator('html').getAttribute('class')||'').includes('motion-theme'));await reduced.close();
+});
+
+test('Optional proof video: render the actual interactions on the running Worker', {skip:!process.env.WAYMARK_MOTION_VIDEO}, async()=>{
+  const path=process.env.WAYMARK_MOTION_VIDEO;await mkdir(path,{recursive:true});
+  const ctx=await browser.newContext({viewport:{width:960,height:690},colorScheme:'light',reducedMotion:'no-preference',recordVideo:{dir:path,size:{width:960,height:690}}});
+  const page=await ctx.newPage();
+  await page.route('**/api/bookmarks',async r=>{await new Promise(resolve=>setTimeout(resolve,850));await r.continue();},{times:1});
+  await page.goto(base,{waitUntil:'domcontentloaded'});await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();await page.waitForTimeout(300);
+  await page.locator('#search').focus();await page.waitForTimeout(500);
+  await page.locator('.card').first().hover();await page.waitForTimeout(620);
+  await page.getByRole('button',{name:'# 文档',exact:true}).click();await page.waitForTimeout(520);
+  await page.getByRole('button',{name:'外观设置'}).click();await page.waitForTimeout(320);
+  await page.getByRole('dialog').getByText('曙光',{exact:true}).click();await page.waitForTimeout(650);
+  await page.getByRole('dialog').getByText('深色',{exact:true}).click();await page.waitForTimeout(670);
+  await page.getByRole('dialog').getByRole('button',{name:'关闭'}).click();await page.waitForTimeout(400);
+  await page.locator('.card').last().hover();await page.waitForTimeout(670);
+  const video=page.video();await ctx.close();await video.saveAs(join(path,'waymark-motion-proof.webm'));
 });

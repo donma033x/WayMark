@@ -119,7 +119,7 @@ D1 与 Worker 分开保留。回滚时在 Cloudflare 的 Deployments 里回滚 W
 
 ## 外观主题
 
-点右上角的外观按钮，选「松林」（原有默认主题）或「曙光」，再独立选择系统、浅色或深色。选择只保存在当前浏览器，不写入账号或数据库。
+点右上角的外观按钮，选「松林」（原有默认主题）或「曙光」，再独立选择系统、浅色或深色。卡片按压、筛选胶囊、搜索聚焦、主题过渡和加载骨架提供轻微反馈。可在外观面板打开「减少动画」，也会自动遵循系统的 `prefers-reduced-motion`。选择只保存在当前浏览器，不写入账号或数据库。
 
 自建站点可以扩展主题，无需改 Worker、D1、页面组件或安全策略：
 
@@ -127,7 +127,7 @@ D1 与 Worker 分开保留。回滚时在 Cloudflare 的 Deployments 里回滚 W
 2. 在 `public/index.html` 加载该 CSS；在 `public/themes/registry.js` 加一条 `{id, name, description, hero}`。`hero` 建议填 `public` 下的本地图片路径，例如 `/orbit.svg`。更改第一个主题可改新访客默认值；已保存的有效选择仍保留。
 3. 检查 320 px、390 px 和桌面宽度，验证键盘选择、浅/深色对比度、标记可读性与减少动画设置。主题只改外观，不改变链接可见范围。
 
-[DawnUI 组件合集](https://dawnuix.vercel.app/components/) 可作为后续挑选交互的参考，例如分类胶囊、菜单与导航、卡片与列表。Waymark 的「曙光」借鉴其黑白视觉、克制的暖色点缀和清晰的选择态，CSS、交互与图案均重新编写，没有引入 DawnUI 源码或素材。[DawnUI 许可证](https://github.com/csuyincs-creator/dawnui/blob/main/LICENSE.md) 为 PolyForm Noncommercial 1.0.0；如需直接复用原组件，须先核对非商业用途和保留许可声明等条件，商业用途应先取得作者授权。
+[DawnUI 组件合集](https://dawnuix.vercel.app/components/) 可作为后续挑选交互的参考，例如分类胶囊、菜单与导航、按钮、搜索聚焦和骨架加载。Waymark 的「曙光」借鉴其黑白视觉、克制的暖色点缀和清晰的选择态，CSS、交互与图案均重新编写，没有引入 DawnUI 源码或素材。[DawnUI 许可证](https://github.com/csuyincs-creator/dawnui/blob/main/LICENSE.md) 为 PolyForm Noncommercial 1.0.0；如需直接复用原组件，须先核对非商业用途和保留许可声明等条件，商业用途应先取得作者授权。
 
 ## 参考
 

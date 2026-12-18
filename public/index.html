@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/themes/forest.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/themes/dawn.css">
+<link rel="stylesheet" href="/motion.css">
 <script src="/themes/registry.js"></script>
 <script type="module" src="/app.js"></script>
 </head>
@@ -43,7 +44,15 @@
       <div class="catalog-head"><div><div class="section-label">目录</div><h2 id="results-title">全部书签</h2></div><span id="results-count" aria-live="polite"></span></div>
       <div id="order-tip" class="order-tip" hidden>排序模式：拖到同类卡片前，或拖到分组标题末尾。也可点「移动」。<button type="button" id="order-done" class="button quiet">结束排序</button></div>
       <div id="tags" class="tags" aria-label="按标签筛选"></div>
-      <div id="results" class="results" aria-busy="true"><p class="empty">正在加载书签…</p></div>
+      <div id="results" class="results" aria-busy="true"></div>
+      <template id="loading-skeleton">
+        <p class="sr-only" role="status">正在加载书签…</p>
+        <div class="skeletons" aria-hidden="true"><div class="skeleton-line section-placeholder"></div><div class="grid">
+          <div class="skeleton-card"><div class="skeleton-tile"></div><div class="skeleton-copy"><i></i><i></i></div><i></i></div>
+          <div class="skeleton-card"><div class="skeleton-tile"></div><div class="skeleton-copy"><i></i><i></i></div><i></i></div>
+          <div class="skeleton-card"><div class="skeleton-tile"></div><div class="skeleton-copy"><i></i><i></i></div><i></i></div>
+        </div></div>
+      </template>
     </section>
     <footer class="footer"><span>路标 · WAYMARK</span><a href="https://github.com/donma033x" target="_blank" rel="noopener noreferrer">作者：Don</a></footer>
   </main>
@@ -67,7 +76,7 @@
     <div class="field-row"><label>分组<input name="group" required maxlength="40" list="group-options" placeholder="选已有分组或输入新分组"><datalist id="group-options"></datalist></label><label>可见范围<select name="visibility"><option value="private">私密 · 仅登录可见</option><option value="public">公开 · 任何人可见</option></select></label></div>
     <p class="hint visibility-hint" id="visibility-hint">默认保存为私密。</p>
     <label>标签 <small>选填，用逗号分隔</small><input name="tags" maxlength="260" placeholder="例如：工作, 文档"></label>
-    <div class="field-row"><label>卡片尺寸<select name="size"><option value="compact">紧凑</option><option value="normal">标准</option><option value="featured">宽卡</option></select></label><label class="check pinned-field"><input type="checkbox" name="pinned">置顶</label></div>
+    <div class="field-row"><label>卡片尺寸<select name="size"><option value="compact">紧凑</option><option value="normal">标准</option><option value="featured">宽卡</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">置顶</label></div>
     <details class="advanced"><summary>私密备注与备用网址</summary>
       <label>仅登录后显示的备注<textarea name="note" maxlength="1200" rows="3" placeholder="例如：这个服务只在家里用。不填写密码。"></textarea></label>
       <p class="hint">所有备用网址仅登录后可见。不探测局域网，不代理请求。</p>
@@ -82,7 +91,7 @@
     <button id="start-order" class="button quiet" type="button">开始排序</button>
     <div id="address-setting" class="tool-section"><h3>本次访问的打开方式</h3><label>默认地址类型<select id="address-choice"><option value="primary">主地址</option><option value="home">家中 / 内网</option><option value="vpn">VPN</option><option value="other">其他</option></select></label><p class="hint">仅影响这一次打开的页面。书签没有匹配的备用网址时仍打开主地址。</p></div>
     <div class="tool-section"><h3>分享和备份</h3><p class="hint">公开分享只含公开书签，不含私密备注和备用网址。</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">导出公开书签</button><button id="export-owner" class="button quiet" type="button">下载完整备份</button></div></div>
-    <div class="tool-section"><h3>导入路标 JSON</h3><label>选择备份文件<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" id="import-public">保留文件中的公开标记</label><p class="hint">默认导入为私密。重复网址会跳过，不覆盖现有书签。先预览，再写入。</p><button type="button" class="button quiet" id="import-preview">预览导入</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>确认导入</button></div>
+    <div class="tool-section"><h3>导入路标 JSON</h3><label>选择备份文件<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" class="motion-switch" role="switch" id="import-public">保留文件中的公开标记</label><p class="hint">默认导入为私密。重复网址会跳过，不覆盖现有书签。先预览，再写入。</p><button type="button" class="button quiet" id="import-preview">预览导入</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>确认导入</button></div>
     <p class="error" role="alert" hidden></p>
   </div>
 </dialog>
@@ -103,7 +112,8 @@
     <label><input name="color-mode" type="radio" value="light"><span>浅色</span></label>
     <label><input name="color-mode" type="radio" value="dark"><span>深色</span></label>
   </div></fieldset>
-  <p class="hint">外观偏好只保存在当前浏览器，不影响其他人。</p>
+  <label class="check motion-preference"><input type="checkbox" class="motion-switch" role="switch" id="reduce-motion">减少动画</label>
+  <p class="hint">外观偏好只保存在当前浏览器。系统设置为减少动态效果时，也会自动减少动画。</p>
 </div></dialog>
 <noscript><p class="empty">此页面需要 JavaScript 才能显示书签。</p></noscript>
 </body></html>

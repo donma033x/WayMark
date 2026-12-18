@@ -14,7 +14,7 @@
     return entry;
   }
   let pack, mode;
-  try{pack=localStorage.getItem('waymark-theme-pack');mode=localStorage.getItem('waymark-theme');}catch{}
+  try{pack=localStorage.getItem('waymark-theme-pack');mode=localStorage.getItem('waymark-theme');if(localStorage.getItem('waymark-reduced-motion')==='yes')root.dataset.motion='reduce';}catch{}
   apply(pack,mode);
   window.WaymarkThemes={catalog:themes,apply};
 })();
