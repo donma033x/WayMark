@@ -1,4 +1,4 @@
-import {BACKUP_CRON,pushScheduledBackup} from './encrypted-backup.mjs';
+import {isBackupTime,pushScheduledBackup} from './encrypted-backup.mjs';
 import {LINK_AUDIT_CRON,runLinkAudit,linkAuditReport} from './weekly-link-audit.mjs';
 import {sharedDraft} from '../public/shared-link.js';
 import {initialPage} from './initial-page.mjs';
@@ -492,8 +492,14 @@ async function shareTarget(request,env,url){
 export default {
   async scheduled(event,env){
     const stamp=Math.floor(event.scheduledTime/1000);
-    if(event.cron===LINK_AUDIT_CRON)return runLinkAudit(env.DB,stamp);
-    if(event.cron===BACKUP_CRON)return pushScheduledBackup(env,stamp);
+    if(event.cron===LINK_AUDIT_CRON){
+      const tasks=[runLinkAudit(env.DB,stamp)];
+      // Reuse the hourly trigger rather than spending another account Cron slot.
+      if(isBackupTime(stamp))tasks.push(pushScheduledBackup(env,stamp));
+      const results=await Promise.allSettled(tasks);
+      const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;
+      return;
+    }
     return updateIndicators(env,stamp,fetch,event.cron===ICON_REFRESH_CRON);
   },
   async fetch(request,env) {

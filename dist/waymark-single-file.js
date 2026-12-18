@@ -1352,7 +1352,7 @@ var require_saxes = __commonJS({
 });
 
 // src/encrypted-backup.mjs
-var BACKUP_CRON = "41 2 * * *", FORMAT = "waymark-backup-v1", AAD = new TextEncoder().encode(FORMAT), MAX_SNAPSHOT = 3 * 1024 * 1024, backupFields = {
+var isBackupTime = (stamp) => new Date(stamp * 1e3).getUTCHours() === 2, FORMAT = "waymark-backup-v1", AAD = new TextEncoder().encode(FORMAT), MAX_SNAPSHOT = 3 * 1024 * 1024, backupFields = {
   bookmarks: "id title url description group_name tags_json visibility pinned created_at updated_at private_note alternate_json card_size display_order check_enabled".split(" "),
   group_grants: "provider group_name kind value".split(" "),
   read_later: "id url title created_at".split(" "),
@@ -3301,7 +3301,14 @@ async function shareTarget(request, env, url) {
 var worker_default = {
   async scheduled(event, env) {
     let stamp = Math.floor(event.scheduledTime / 1e3);
-    return event.cron === LINK_AUDIT_CRON ? runLinkAudit(env.DB, stamp) : event.cron === BACKUP_CRON ? pushScheduledBackup(env, stamp) : updateIndicators(env, stamp, fetch, event.cron === ICON_REFRESH_CRON);
+    if (event.cron === LINK_AUDIT_CRON) {
+      let tasks = [runLinkAudit(env.DB, stamp)];
+      isBackupTime(stamp) && tasks.push(pushScheduledBackup(env, stamp));
+      let failure = (await Promise.allSettled(tasks)).find((r) => r.status === "rejected");
+      if (failure) throw failure.reason;
+      return;
+    }
+    return updateIndicators(env, stamp, fetch, event.cron === ICON_REFRESH_CRON);
   },
   async fetch(request, env) {
     try {

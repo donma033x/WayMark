@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
-import {durableSnapshot,pushScheduledBackup} from '../src/encrypted-backup.mjs';
+import {durableSnapshot,pushScheduledBackup,isBackupTime} from '../src/encrypted-backup.mjs';
 import {decryptBackup,restoreBackup} from '../scripts/restore-backup.mjs';
 
 test('Daily backup checks private repo, writes ciphertext only, skips repeat, and restores into a new database',async()=>{
@@ -25,7 +25,8 @@ test('Daily backup checks private repo, writes ciphertext only, skips repeat, an
       db.prepare('UPDATE runtime_settings SET overrides=? WHERE id=1').bind(JSON.stringify({OIDC_CLIENT_SECRET:'fixture-client-secret'})),
       db.prepare('INSERT INTO sessions(digest,expires_at) VALUES(?,?)').bind('ephemeral-session-fixture',1234567)
     ]);
-    const stamp=Date.parse('2026-12-18T02:41:00Z')/1000;
+    const stamp=Date.parse('2026-12-18T02:17:00Z')/1000;
+    assert.equal(isBackupTime(stamp),true);assert.equal(isBackupTime(stamp+3600),false);
     const env={DB:db,WAYMARK_BACKUP_REPO:'fixture/private-backup',WAYMARK_BACKUP_TOKEN:'fixture-test-value',WAYMARK_BACKUP_PUBLIC_KEY:pub};
     assert.deepEqual(await pushScheduledBackup({DB:db},stamp,()=>assert.fail('disabled job made a request')),{status:'disabled'});
     let stored, publicRepo=true, puts=0, events=[];

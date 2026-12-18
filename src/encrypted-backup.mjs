@@ -1,4 +1,4 @@
-export const BACKUP_CRON='41 2 * * *';
+export const isBackupTime=stamp=>new Date(stamp*1000).getUTCHours()===2;
 const FORMAT='waymark-backup-v1', AAD=new TextEncoder().encode(FORMAT);
 const MAX_SNAPSHOT=3*1024*1024;
 export const backupFields={

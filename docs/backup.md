@@ -1,6 +1,6 @@
 # 路标的异地加密备份
 
-自动备份默认不启用。配置后，Worker 每天 02:41 UTC（北京时间 10:41）检查一次，写入你指定的 GitHub **私有**仓库 `backups/YYYY-MM-DD.json`。同日已有备份不覆盖。Worker 会先核对仓库完整名称和私有状态，只把密文送到 GitHub。保存数据包括书签（含私密、备注、备用网址和顺序）、分组授权、稍后读和 D1 中保存的页面设置。登录会话、尝试限流、临时 OIDC 数据和可重建的图标/巡检缓存不会进入备份。未存放在 D1 的 Worker 环境变量和密钥需另行保存。
+自动备份默认不启用。配置后，Worker 每天 02:17 UTC（北京时间 10:17）检查一次，写入你指定的 GitHub **私有**仓库 `backups/YYYY-MM-DD.json`。同日已有备份不覆盖。Worker 会先核对仓库完整名称和私有状态，只把密文送到 GitHub。保存数据包括书签（含私密、备注、备用网址和顺序）、分组授权、稍后读和 D1 中保存的页面设置。登录会话、尝试限流、临时 OIDC 数据和可重建的图标/巡检缓存不会进入备份。未存放在 D1 的 Worker 环境变量和密钥需另行保存。
 
 ## 首次配置
 
@@ -13,7 +13,7 @@
    openssl pkey -in waymark-backup-key.pem -pubout -outform DER | openssl base64 -A
    ```
 
-3. 在 WayMark Worker 的变量和密钥中设置 `WAYMARK_BACKUP_REPO`（`账号/仓库名`）、`WAYMARK_BACKUP_PUBLIC_KEY`（上面输出的公钥）和 **Secret** `WAYMARK_BACKUP_TOKEN`（仓库专用令牌）。三项缺一不会产生备份。Git 部署会注册 `41 2 * * *` UTC；单文件部署需手动添加该触发器。
+3. 在 WayMark Worker 的变量和密钥中设置 `WAYMARK_BACKUP_REPO`（`账号/仓库名`）、`WAYMARK_BACKUP_PUBLIC_KEY`（上面输出的公钥）和 **Secret** `WAYMARK_BACKUP_TOKEN`（仓库专用令牌）。三项缺一不会产生备份。备份复用 `17 * * * *` UTC 的巡检触发器，只在每天 02:17 执行；单文件部署只需确保该触发器已经添加。
 4. 到下一个定时点后确认私有仓库中实际出现加密文件。要提前验证，先做一次独立测试恢复，不将任何测试内容写进待保护的数据库。
 
 ## 恢复到新数据库
