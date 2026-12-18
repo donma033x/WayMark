@@ -4328,7 +4328,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
       <img aria-hidden="true" class="hero-art" src="/orbit.svg" alt="" width="372" height="225">
       <div class="hero-content"><div class="eyebrow"><span></span> WAYMARK \uFF0F BOOKMARKS</div>
       <h1 id="title">\u5E38\u7528\u7F51\u7AD9\uFF0C\u968F\u624B\u53EF\u8FBE\u3002</h1>
-      <p>\u628A\u559C\u6B22\u7684\u94FE\u63A5\u653E\u5728\u4E00\u8D77\u3002\u9700\u8981\u65F6\uFF0C\u641C\u4E00\u4E0B\u5C31\u80FD\u627E\u5230\u3002</p>
+      <p>\u8DEF\u6807\xB7\u5728\u4E92\u8054\u7F51\u65F7\u91CE\u4E2D\uFF0C\u5B89\u9759\u5B88\u671B</p>
       <button id="palette-open" class="palette-launch" type="button" aria-haspopup="dialog" aria-controls="filter-dialog" aria-expanded="false" disabled>
         <span id="palette-launch-icon" class="palette-launch-icon" aria-hidden="true"></span><span class="palette-launch-copy"><strong>\u641C\u7D22\u4E66\u7B7E\u3001\u5206\u7EC4\u6216\u6807\u7B7E</strong><small>\u67E5\u627E \xB7 \u7B5B\u9009 \xB7 \u76F4\u63A5\u6253\u5F00</small></span><kbd aria-hidden="true">\u2318 K</kbd><span class="palette-mobile-arrow" aria-hidden="true">\u2197</span>
       </button></div>
@@ -4461,7 +4461,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 </div></dialog>
 <noscript><p class="empty">\u542F\u7528 JavaScript \u53EF\u641C\u7D22\u3001\u7B5B\u9009\u548C\u7BA1\u7406\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"5aaac90a321a1dff74d601a01fd851d3bd3f3d96472c45e16d390b29c6129480"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"c15bd2393cf6dbc674e5f7d90a0a3eb95f0d44a1ee6233654be80f2f0916d80a"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;
