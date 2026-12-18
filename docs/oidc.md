@@ -28,10 +28,27 @@ https://nav.example.com/auth/oidc/callback
 },
 ```
 
-- 使用其它 OIDC 服务时，删掉 `OIDC_CASDOOR_APP`。`OIDC_ISSUER` 使用服务给出的准确签发方（末尾不加 `/`）。签名算法默认 `RS256`，可用 `OIDC_SIGNING_ALG` 修改；客户端认证默认 `client_secret_post`，也可把 `OIDC_TOKEN_AUTH_METHOD` 设为 `client_secret_basic`。授权、令牌和公钥地址必须与签发方同源。
+- 使用其它 OIDC 服务时，删掉 `OIDC_CASDOOR_APP`。`OIDC_ISSUER` 使用服务给出的准确公开签发方（末尾不加 `/`）。签名算法默认 `RS256`，可用 `OIDC_SIGNING_ALG` 修改；客户端认证默认 `client_secret_post`，也可把 `OIDC_TOKEN_AUTH_METHOD` 设为 `client_secret_basic`。默认情况下，授权、令牌和公钥地址必须与签发方同源。
 - `OIDC_REDIRECT_ORIGINS` 只填网站地址，不含回调路径。有多个入口时用逗号分开。`OIDC_LABEL` 可改按钮上的「SSO 登录」。
 
 在同一个页面加一项 **Secret**，命名为 `OIDC_CLIENT_SECRET`，填路标自己的客户端密钥，然后保存并部署。刷新站点，先用管理员账号验证能看到私密书签，再用另一个账号确认不能进入管理区。
+
+### Worker 无法访问公开登录服务时（可选）
+
+如果浏览器能登录，但 Worker 请求公开地址时遇到 CDN 重定向循环，可在同一处添加以下文本变量，或把它们放进现有的 `wrangler.jsonc` 顶层 `vars`。不设置时，继续按原方式登录。
+
+| 变量 | 用途 |
+| --- | --- |
+| `OIDC_INTERNAL_BASE` | Worker 请求 discovery、token 和 JWKS 的 HTTPS 基址，例如 `https://oidc-origin.example.com`。可带代理路径前缀。discovery 中的公开 token/JWKS 地址会映射到内部基址，保留相对路径；如果 discovery 已返回内部基址下的地址，则直接使用。默认是 `OIDC_ISSUER`。 |
+| `OIDC_TOKEN_ENDPOINT` | discovery 请求失败时使用的完整 HTTPS token 地址。和 `OIDC_JWKS_URI` 一起配置，不受内部基址改写。 |
+| `OIDC_JWKS_URI` | discovery 请求失败时使用的完整 HTTPS JWKS 地址。和 `OIDC_TOKEN_ENDPOINT` 一起配置，不受内部基址改写。 |
+| `OIDC_AUTHORIZATION_ENDPOINT` | discovery 请求失败时使用的完整授权地址，必须与 `OIDC_ISSUER` 同源。通用 OIDC 需要填写；设置了 `OIDC_CASDOOR_APP` 的 Casdoor 可省略，默认使用公开签发方的 `/login/oauth/authorize`。 |
+
+例如，使用直连基址时只需要加 `"OIDC_INTERNAL_BASE": "https://oidc-origin.example.com"`。只有 discovery 拿不到时，才尝试配置的备用端点；如果拿到的元数据签发方不一致、能力不符或端点地址不受信任，路标会拒绝登录，不会降级。不要把备用地址指向同样会重定向的 CDN 路径。Worker 会把授权码和客户端密钥发给 token 端点，并用 JWKS 验签；只使用你信任、由自己或身份服务商控制的 HTTPS 地址。不要在地址里放用户名、密码、查询参数或片段。
+
+浏览器始终跳到公开签发方的授权地址。discovery 的 `issuer`、回调中的 `iss`（如果提供）以及 ID token 的 `iss` 仍必须与 `OIDC_ISSUER` 完全相同，不能改成内部地址。PKCE 和管理员 `sub` 校验不变。
+
+如果之前手改过 `src/oidc.mjs` 来走代理，先把代理 URL 配成 `OIDC_INTERNAL_BASE`，再用上游源码或最新单文件版替换本地补丁。要移除旧代理，先改用 Worker 能访问的可信 HTTPS 直连地址（或可达的备用端点），然后从线上站点完整验证管理员 SSO、私密书签和密码兜底，再移除旧代理。如果 `OIDC_INTERNAL_BASE` 或任何备用端点还指向旧代理，就别删。改动 OIDC 路由设置后，管理员需要重新完成一次 SSO 验证，`emergency` 和 `off` 才会再生效。
 
 ## 3. 决定是否保留密码
 

@@ -16,16 +16,25 @@ const salt='00000000000000000000000000000000';
 const verifier=`${salt}.${createHash('sha256').update(`${salt}:${pass}`).digest('hex')}`;
 const wrangler=join(process.cwd(),'node_modules','.bin','wrangler');
 const env={...process.env,WRANGLER_SEND_METRICS:'false',CI:'true'};
-let server,base,issuer,db,worker,browser,jwk,key,evilKey,logs='';
+let server,internalServer,base,issuer,internal,db,worker,browser,jwk,key,evilKey,logs='';
 const codes=new Map();
+const publicCalls=[],internalCalls=[];
 let next={};let redemptions=0;
 const hash=v=>createHash('sha256').update(v).digest('base64url');
 function response(res,status,data){res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data));}
-async function mock(req,res){
-  const u=new URL(req.url,issuer);
-  if(u.pathname==='/.well-known/mock-waymark/openid-configuration')return response(res,200,{issuer,authorization_endpoint:issuer+'/authorize',token_endpoint:issuer+'/token',jwks_uri:issuer+'/jwks',response_types_supported:['code'],id_token_signing_alg_values_supported:['RS256'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['client_secret_post']});
-  if(u.pathname==='/jwks')return response(res,200,{keys:[jwk]});
-  if(u.pathname==='/authorize'){
+function metadata(){return {issuer,authorization_endpoint:issuer+'/authorize',token_endpoint:issuer+'/token',jwks_uri:issuer+'/jwks',response_types_supported:['code'],id_token_signing_alg_values_supported:['RS256'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['client_secret_post']};}
+async function mock(req,res,upstream=false){
+  const u=new URL(req.url,upstream?internal:issuer);
+  (upstream?internalCalls:publicCalls).push([req.method,u.pathname]);
+  const discovery='/.well-known/mock-waymark/openid-configuration';
+  if(!upstream&&u.pathname===discovery)return response(res,200,metadata());
+  if(upstream&&u.pathname==='/internal'+discovery)return response(res,200,metadata());
+  if(upstream&&u.pathname==='/invalid'+discovery)return response(res,200,{...metadata(),issuer:internal});
+  if((upstream&&u.pathname==='/unavailable'+discovery)||(!upstream&&u.pathname==='/.well-known/openid-configuration')){
+    res.writeHead(302,{location:u.href});res.end();return;
+  }
+  if((upstream?['/internal/jwks','/direct/jwks']:['/jwks']).includes(u.pathname))return response(res,200,{keys:[jwk]});
+  if(!upstream&&['/authorize','/login/oauth/authorize'].includes(u.pathname)){
     const q=u.searchParams;
     if(q.get('scope')!=='openid'||q.get('client_id')!==client||q.get('redirect_uri')!==base+'/auth/oidc/callback'||q.get('code_challenge_method')!=='S256'||!q.get('code_challenge')||!q.get('nonce')||!q.get('state'))return response(res,400,{error:'fixture authorization parameters'});
     const code=randomUUID();const options=next;next={};
@@ -34,14 +43,14 @@ async function mock(req,res){
     back.searchParams.set('code',code);back.searchParams.set('state',q.get('state'));back.searchParams.set('iss',issuer);
     res.writeHead(302,{location:back.href});res.end();return;
   }
-  if(u.pathname==='/token'){
+  if((upstream?['/internal/token','/direct/token']:['/token']).includes(u.pathname)){
     let text='';for await(const chunk of req)text+=chunk;
     const q=new URLSearchParams(text), code=q.get('code'), rec=codes.get(code);
     if(req.method!=='POST'||q.get('grant_type')!=='authorization_code'||q.get('client_id')!==client||q.get('client_secret')!==clientSecret||!rec||q.get('redirect_uri')!==rec.redirect||typeof q.get('code_verifier')!=='string'||hash(q.get('code_verifier'))!==rec.pkce)return response(res,400,{error:'fixture token parameters'});
     codes.delete(code);redemptions++;
     const issued=(Date.now()/1000)|0;
-    const {nonce,subject,audience,wrongIssuer,badSignature,expired,noNonce}=rec.options;
-    const jwt=await new SignJWT(noNonce?{}:{nonce:nonce??rec.nonce}).setProtectedHeader({alg:'RS256',kid:jwk.kid}).setAudience(audience??client).setIssuer(wrongIssuer?'https://wrong.mock.invalid':issuer).setSubject(subject??owner).setIssuedAt(expired?issued-120:issued).setExpirationTime(expired?issued-60:issued+300).sign(badSignature?evilKey:key);
+    const {nonce,subject,audience,wrongIssuer,tokenIssuer,badSignature,expired,noNonce}=rec.options;
+    const jwt=await new SignJWT(noNonce?{}:{nonce:nonce??rec.nonce}).setProtectedHeader({alg:'RS256',kid:jwk.kid}).setAudience(audience??client).setIssuer(tokenIssuer??(wrongIssuer?'https://wrong.mock.invalid':issuer)).setSubject(subject??owner).setIssuedAt(expired?issued-120:issued).setExpirationTime(expired?issued-60:issued+300).sign(badSignature?evilKey:key);
     return response(res,200,{id_token:jwt,access_token:'mock-access-token-never-persisted',refresh_token:'mock-refresh-token-never-persisted'});
   }
   response(res,404,{error:'missing route'});
@@ -52,6 +61,7 @@ before(async()=>{
   const keys=await generateKeyPair('RS256',{extractable:true});key=keys.privateKey;jwk={...(await exportJWK(keys.publicKey)),kid:'test-key',alg:'RS256',use:'sig'};
   evilKey=(await generateKeyPair('RS256')).privateKey;
   server=createServer((req,res)=>mock(req,res).catch(()=>response(res,500,{error:'fixture failure'})));await new Promise(r=>server.listen(0,r));issuer=`http://localhost:${server.address().port}`;
+  internalServer=createServer((req,res)=>mock(req,res,true).catch(()=>response(res,500,{error:'fixture failure'})));await new Promise(r=>internalServer.listen(0,r));internal=`http://localhost:${internalServer.address().port}`;
   const port=await freePort();base=`http://127.0.0.1:${port}`;db=await mkdtemp(join(tmpdir(),'waymark-oidc-'));
   const migration=spawnSync(wrangler,['d1','migrations','apply','DB','--local','--persist-to',db],{env,encoding:'utf8'});
   assert.equal(migration.status,0,migration.stdout+migration.stderr);
@@ -65,13 +75,18 @@ before(async()=>{
 });
 after(async()=>{
   await browser?.close();if(worker?.pid)try{process.kill(-worker.pid,'SIGTERM');}catch{}
-  if(server)await new Promise(r=>server.close(r));if(db)await rm(db,{force:true,recursive:true});
+  for(const provider of [server,internalServer])if(provider)await new Promise(r=>provider.close(r));if(db)await rm(db,{force:true,recursive:true});
 });
 const start=()=>fetch(base+'/auth/oidc/start',{redirect:'manual'});
 async function flow(opts={}){
   next=opts;
   const r=await start();assert.equal(r.status,303);const cookies=r.headers.getSetCookie();assert.equal(cookies.length,1);assert.match(cookies[0],/HttpOnly; Secure; SameSite=Lax/);assert.equal(r.headers.get('cache-control'),'private, no-store');
-  if(!r.headers.get('location')?.startsWith('http')){await new Promise(r=>setTimeout(r,150));throw new Error(logs);}const incoming=await fetch(r.headers.get('location'),{redirect:'manual'});assert.equal(incoming.status,302,await incoming.clone().text());
+  if(!r.headers.get('location')?.startsWith('http')){await new Promise(r=>setTimeout(r,150));throw new Error(logs);}
+  const location=new URL(r.headers.get('location'));
+  assert.equal(location.origin,issuer);
+  assert.equal(location.searchParams.get('code_challenge_method'),'S256');
+  assert.match(location.searchParams.get('code_challenge'),/^[A-Za-z0-9_-]{43}$/);
+  const incoming=await fetch(location,{redirect:'manual'});assert.equal(incoming.status,302,await incoming.clone().text());
   return {returnUrl:incoming.headers.get('location'),cookie:cookies[0].split(';')[0]};
 }
 const callback=({returnUrl,cookie})=>fetch(returnUrl,{redirect:'manual',headers:cookie?{cookie}:{}});
@@ -110,8 +125,15 @@ test('Browser observes SSO redirect and return, owner controls only after login,
 });
 
 test('OIDC settings require exact approved HTTPS origin, an explicit subject and the full client configuration',async()=>{
-  const {oidcSettings}=await import('../src/oidc.mjs');
+  const {oidcSettings,oidcIdentityKey}=await import('../src/oidc.mjs');
   const cfg={OIDC_ISSUER:'https://auth.example.test',OIDC_CLIENT_ID:client,OIDC_CLIENT_SECRET:clientSecret,OIDC_OWNER_SUB:owner,OIDC_REDIRECT_ORIGINS:'https://waymark.example.test, https://other.example.test'};
+  const publicOrigin='https://waymark.example.test';
+  assert.equal(oidcSettings(cfg,publicOrigin).internalBase,cfg.OIDC_ISSUER);
+  assert.equal(oidcIdentityKey(oidcSettings(cfg,publicOrigin)),JSON.stringify([cfg.OIDC_ISSUER,client,clientSecret,owner,'RS256','','client_secret_post']));
+  const split=oidcSettings({...cfg,OIDC_INTERNAL_BASE:'https://direct.example.test/oidc/'},publicOrigin);
+  assert.equal(split.internalBase,'https://direct.example.test/oidc');
+  assert.notEqual(oidcIdentityKey(split),oidcIdentityKey(oidcSettings(cfg,publicOrigin)));
+  for(const [key,value] of [['OIDC_INTERNAL_BASE','http://direct.example.test'],['OIDC_INTERNAL_BASE','https://direct.example.test/?z=1'],['OIDC_TOKEN_ENDPOINT','https://user:pass@direct.example.test/token'],['OIDC_JWKS_URI','https://direct.example.test/jwks#keys'],['OIDC_AUTHORIZATION_ENDPOINT','https://direct.example.test/authorize']])assert.equal(oidcSettings({...cfg,[key]:value},publicOrigin),null);
   assert.equal(oidcSettings(cfg,'https://waymark.example.test').redirectUri,'https://waymark.example.test/auth/oidc/callback');
   assert.equal(oidcSettings(cfg,'https://other.example.test').redirectUri,'https://other.example.test/auth/oidc/callback');
   for(const u of ['https://third.example.test','http://waymark.example.test','https://waymark.example.test:8443'])assert.equal(oidcSettings(cfg,u),null);
@@ -224,6 +246,43 @@ test('Custom emergency parameter replaces the default and supports an end-to-end
     await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByRole('button',{name:'登录',exact:true}).waitFor();
   }finally{await page.close();}
 }));
+
+test('Internal base carries discovery, token and JWKS while public issuer owns browser redirects and ID-token validation',async()=>withGuardWorker({OIDC_INTERNAL_BASE:internal+'/internal/',...directVars()},async()=>{
+  assert.equal((await fetch(base+'/')).status,200);
+  assert.equal((await openPassword()).status,200);
+  const p=publicCalls.length,i=internalCalls.length;
+  const cookie=await verifyOwner();
+  assert.equal((await loginInfo('',{cookie})).authenticated,true);
+  assert.deepEqual(publicCalls.slice(p),[['GET','/authorize']]);
+  assert.deepEqual(internalCalls.slice(i),[['GET','/internal/.well-known/mock-waymark/openid-configuration'],['POST','/internal/token'],['GET','/internal/jwks']]);
+  await checkBlocked(await callback(await flow({tokenIssuer:internal+'/internal'})));
+}));
+
+const directVars=()=>({OIDC_TOKEN_ENDPOINT:internal+'/direct/token',OIDC_JWKS_URI:internal+'/direct/jwks'});
+for(const casdoor of [true,false])test(`Discovery 302 self-redirect falls back to configured endpoints (${casdoor?'Casdoor':'generic OIDC'})`,async()=>withGuardWorker({
+  ...directVars(),...(casdoor?{OIDC_INTERNAL_BASE:internal+'/unavailable'}:{OIDC_CASDOOR_APP:'',OIDC_AUTHORIZATION_ENDPOINT:issuer+'/authorize'})
+},async()=>{
+  const p=publicCalls.length,i=internalCalls.length;
+  const cookie=await verifyOwner();
+  assert.equal((await loginInfo('',{cookie})).authenticated,true);
+  assert.equal((await openPassword()).status,200);
+  const publicDiscovery=['GET','/.well-known/openid-configuration'];
+  const internalDiscovery=['GET','/unavailable/.well-known/mock-waymark/openid-configuration'];
+  assert.deepEqual(publicCalls.slice(p),casdoor?[['GET','/login/oauth/authorize']]:[publicDiscovery,['GET','/authorize'],publicDiscovery]);
+  assert.deepEqual(internalCalls.slice(i),[...(casdoor?[internalDiscovery,internalDiscovery]:[]),['POST','/direct/token'],['GET','/direct/jwks']]);
+}));
+
+test('Incomplete fallback and discovery metadata with a different issuer fail closed, leaving password login available',async()=>{
+  for(const vars of [
+    {OIDC_INTERNAL_BASE:internal+'/unavailable',OIDC_TOKEN_ENDPOINT:directVars().OIDC_TOKEN_ENDPOINT},
+    {OIDC_INTERNAL_BASE:internal+'/invalid',...directVars()}
+  ])await withGuardWorker(vars,async()=>{
+    const i=internalCalls.length;
+    await checkBlocked(await start());
+    assert.equal(internalCalls.length,i+1);
+    assert.equal((await openPassword()).status,200);
+  });
+});
 
 const credentialQuery=(key,password=pass)=>'?'+new URLSearchParams([[key,password]]);
 test('URL password login is disabled by default and removes the attempted credential without opening a session',async()=>{

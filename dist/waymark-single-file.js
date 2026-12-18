@@ -1020,6 +1020,15 @@ var TRANSACTION_COOKIE = "__Host-waymark-oidc", END = "/auth/oidc/callback", enc
 function loopback(url) {
   return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
 }
+function configuredURL(value, localTest) {
+  if (typeof value != "string" || value.length >= 4096 || /[?#\s]/u.test(value)) throw new Error("Invalid OIDC URL");
+  let url = new URL(value);
+  if (url.protocol !== "https:" && !(localTest && loopback(url)) || url.username || url.password) throw new Error("Invalid OIDC URL");
+  return url;
+}
+function optionalURL(value, localTest) {
+  return value === void 0 || value === "" ? null : configuredURL(value, localTest);
+}
 function oidcSettings(env, requestOrigin) {
   try {
     let { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_OWNER_SUB: ownerSub, OIDC_REDIRECT_ORIGINS: rawOrigins } = env;
@@ -1028,14 +1037,17 @@ function oidcSettings(env, requestOrigin) {
     if (!["client_secret_post", "client_secret_basic"].includes(tokenAuth)) return null;
     let appName = env.OIDC_CASDOOR_APP || "";
     if (appName && !/^[a-zA-Z0-9_-]{1,64}$/.test(appName) || !supportedAlgorithms.includes(algorithm) || /[\r\n]/u.test(ownerSub) || ownerSub.trim() !== ownerSub) return null;
-    let upstream = new URL(issuer), requestURL = new URL(requestOrigin), parsedOrigins = rawOrigins.split(",").map((s) => new URL(s.trim()));
-    return !(env.OIDC_LOCAL_TEST === "yes" && loopback(requestURL) && loopback(upstream) && parsedOrigins.every(loopback)) && [upstream, requestURL, ...parsedOrigins].some((u) => u.protocol !== "https:") || upstream.origin + (upstream.pathname === "/" ? "" : upstream.pathname) !== issuer || upstream.pathname.endsWith("/") && upstream.pathname !== "/" || upstream.username || upstream.password || upstream.hash || upstream.search || appName && upstream.pathname !== "/" || requestURL.origin !== requestOrigin || parsedOrigins.some((u) => u.username || u.password || u.pathname !== "/" || u.hash || u.search) || !parsedOrigins.some((u) => u.origin === requestOrigin) ? null : { issuer, clientId, clientSecret, ownerSub, algorithm, appName, tokenAuth, origin: requestOrigin, redirectUri: requestOrigin + END };
+    let upstream = new URL(issuer), requestURL = new URL(requestOrigin), parsedOrigins = rawOrigins.split(",").map((s) => new URL(s.trim())), localTest = env.OIDC_LOCAL_TEST === "yes" && loopback(requestURL) && loopback(upstream) && parsedOrigins.every(loopback);
+    if (!localTest && [upstream, requestURL, ...parsedOrigins].some((u) => u.protocol !== "https:") || upstream.origin + (upstream.pathname === "/" ? "" : upstream.pathname) !== issuer || upstream.pathname.endsWith("/") && upstream.pathname !== "/" || upstream.username || upstream.password || upstream.hash || upstream.search || appName && upstream.pathname !== "/" || requestURL.origin !== requestOrigin || parsedOrigins.some((u) => u.username || u.password || u.pathname !== "/" || u.hash || u.search) || !parsedOrigins.some((u) => u.origin === requestOrigin)) return null;
+    let internal = optionalURL(env.OIDC_INTERNAL_BASE, localTest), internalBase = internal ? internal.origin + internal.pathname.replace(/\/$/, "") : issuer, token = optionalURL(env.OIDC_TOKEN_ENDPOINT, localTest), jwks = optionalURL(env.OIDC_JWKS_URI, localTest), authorize = optionalURL(env.OIDC_AUTHORIZATION_ENDPOINT, localTest);
+    return authorize && authorize.origin !== upstream.origin ? null : { issuer, internalBase, token, jwks, authorize, clientId, clientSecret, ownerSub, algorithm, appName, tokenAuth, origin: requestOrigin, redirectUri: requestOrigin + END };
   } catch {
     return null;
   }
 }
 function oidcIdentityKey(config) {
-  return JSON.stringify([config.issuer, config.clientId, config.clientSecret, config.ownerSub, config.algorithm, config.appName, config.tokenAuth]);
+  let parts = [config.issuer, config.clientId, config.clientSecret, config.ownerSub, config.algorithm, config.appName, config.tokenAuth];
+  return (config.internalBase !== config.issuer || config.token || config.jwks || config.authorize) && parts.push(config.internalBase, config.token?.href, config.jwks?.href, config.authorize?.href), JSON.stringify(parts);
 }
 async function fetchJSON(url, opts = {}) {
   let response = await fetch(url, { ...opts, redirect: "manual", signal: AbortSignal.timeout(6e3) });
@@ -1052,17 +1064,36 @@ async function fetchJSON(url, opts = {}) {
   }
   return JSON.parse(result + decoder2.decode());
 }
-function endpoint(config, value) {
+function endpoint(origin, value) {
   let url = new URL(value);
-  if (url.origin !== new URL(config.issuer).origin || url.username || url.password || url.search || url.hash) throw new Error("OIDC endpoint origin differs");
+  if (url.origin !== origin || url.username || url.password || url.search || url.hash) throw new Error("OIDC endpoint origin differs");
   return url;
 }
+function underBase(path, base) {
+  return !base || path === base || path.startsWith(base + "/");
+}
+function serverEndpoint(config, value) {
+  let issuer = new URL(config.issuer), internal = new URL(config.internalBase);
+  if (config.internalBase === config.issuer) return endpoint(issuer.origin, value);
+  let internalPath = internal.pathname === "/" ? "" : internal.pathname, publicPath = issuer.pathname === "/" ? "" : issuer.pathname, url = new URL(value);
+  if (url.origin === internal.origin && (internal.origin !== issuer.origin || internalPath) && underBase(url.pathname, internalPath)) return endpoint(internal.origin, value);
+  endpoint(issuer.origin, value);
+  let suffix = underBase(url.pathname, publicPath) ? url.pathname.slice(publicPath.length) : url.pathname;
+  return new URL(config.internalBase + suffix);
+}
 async function discover(config) {
-  let key = `${config.issuer}/${config.appName}`, saved = caches.get(key);
+  let key = JSON.stringify([config.issuer, config.internalBase, config.appName, config.algorithm, config.tokenAuth]), saved = caches.get(key);
   if (saved && saved.until > now()) return saved.data;
-  let data = await fetchJSON(`${config.issuer}/.well-known/${config.appName ? `${config.appName}/` : ""}openid-configuration`);
+  let data;
+  try {
+    data = await fetchJSON(`${config.internalBase}/.well-known/${config.appName ? `${config.appName}/` : ""}openid-configuration`);
+  } catch (error) {
+    let authorize = config.authorize || (config.appName ? new URL(config.issuer + "/login/oauth/authorize") : null);
+    if (authorize && config.token && config.jwks) return { authorize, token: config.token, jwks: config.jwks };
+    throw error;
+  }
   if (data.issuer !== config.issuer || !data.response_types_supported?.includes("code") || !data.code_challenge_methods_supported?.includes("S256") || !data.id_token_signing_alg_values_supported?.includes(config.algorithm) || !(data.token_endpoint_auth_methods_supported ?? ["client_secret_basic"]).includes(config.tokenAuth)) throw new Error("Missing OIDC capability");
-  let out = { authorize: endpoint(config, data.authorization_endpoint), token: endpoint(config, data.token_endpoint), jwks: endpoint(config, data.jwks_uri) };
+  let out = { authorize: endpoint(new URL(config.issuer).origin, data.authorization_endpoint), token: serverEndpoint(config, data.token_endpoint), jwks: serverEndpoint(config, data.jwks_uri) };
   return caches.set(key, { until: now() + 300, data: out }), out;
 }
 function redirect(location, { transaction = null, session = null, headers = {} } = {}) {

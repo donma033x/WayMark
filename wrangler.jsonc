@@ -6,6 +6,13 @@
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
+  // Optional OIDC routing. See docs/oidc.md; keep OIDC_CLIENT_SECRET in Worker Secrets.
+  // "vars": {
+  //   "OIDC_INTERNAL_BASE": "https://oidc-origin.example.com",
+  //   "OIDC_TOKEN_ENDPOINT": "https://oidc-origin.example.com/token",
+  //   "OIDC_JWKS_URI": "https://oidc-origin.example.com/jwks",
+  //   "OIDC_AUTHORIZATION_ENDPOINT": "https://auth.example.com/authorize"
+  // },
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "d1_databases": [{ "binding": "DB", "database_name": "waymark", "migrations_dir": "migrations" }]
 }

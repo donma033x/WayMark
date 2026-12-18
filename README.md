@@ -28,7 +28,7 @@
 
 ### 可选：单点登录
 
-已经有 Casdoor 或其他 OIDC 登录服务，可以让路标用现有账号登录。没有就继续用上面的密码，不必额外搭一套。需要时看[单点登录设置](docs/oidc.md)，里面有回调地址和登录按钮文案的设置方法。
+已经有 Casdoor 或其他 OIDC 登录服务，可以让路标用现有账号登录。没有就继续用上面的密码，不必额外搭一套。需要时看[单点登录设置](docs/oidc.md)，里面有回调地址和登录按钮文案的设置方法。如果浏览器可登录但 Worker 被 CDN 重定向，可用 `OIDC_INTERNAL_BASE` 单独配置服务端地址，或设置 [discovery 的备用端点](docs/oidc.md#worker-无法访问公开登录服务时可选)。浏览器跳转及 ID token 的 `iss` 校验仍使用公开 `OIDC_ISSUER`。
 
 在 Worker 的 **Settings → Variables and Secrets** 添加文本变量 `PASSWORD_LOGIN_MODE`，保存并部署：
 
