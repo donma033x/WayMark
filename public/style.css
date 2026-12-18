@@ -142,7 +142,7 @@
 }
 
 .hero h1#title{font-size:clamp(27px,3.35vw,46px);text-wrap:balance;margin-bottom:12px}
-.hero-title-ending{white-space:nowrap}
+.hero-title-part{white-space:nowrap}
 @media(max-width:720px){.hero h1#title{font-size:clamp(20px,5.45vw,31px);max-width:100%}}
 
 .hero-mark{display:block;width:62px;height:62px;margin:0 0 10px}
