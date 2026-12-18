@@ -49,8 +49,8 @@ async function mock(req,res,upstream=false){
     if(req.method!=='POST'||q.get('grant_type')!=='authorization_code'||q.get('client_id')!==client||q.get('client_secret')!==clientSecret||!rec||q.get('redirect_uri')!==rec.redirect||typeof q.get('code_verifier')!=='string'||hash(q.get('code_verifier'))!==rec.pkce)return response(res,400,{error:'fixture token parameters'});
     codes.delete(code);redemptions++;
     const issued=(Date.now()/1000)|0;
-    const {nonce,subject,audience,wrongIssuer,tokenIssuer,badSignature,expired,noNonce}=rec.options;
-    const jwt=await new SignJWT(noNonce?{}:{nonce:nonce??rec.nonce}).setProtectedHeader({alg:'RS256',kid:jwk.kid}).setAudience(audience??client).setIssuer(tokenIssuer??(wrongIssuer?'https://wrong.mock.invalid':issuer)).setSubject(subject??owner).setIssuedAt(expired?issued-120:issued).setExpirationTime(expired?issued-60:issued+300).sign(badSignature?evilKey:key);
+    const {nonce,subject,audience,wrongIssuer,tokenIssuer,badSignature,expired,noNonce,groups}=rec.options;
+    const jwt=await new SignJWT(noNonce?{}:{nonce:nonce??rec.nonce,groups}).setProtectedHeader({alg:'RS256',kid:jwk.kid}).setAudience(audience??client).setIssuer(tokenIssuer??(wrongIssuer?'https://wrong.mock.invalid':issuer)).setSubject(subject??owner).setIssuedAt(expired?issued-120:issued).setExpirationTime(expired?issued-60:issued+300).sign(badSignature?evilKey:key);
     return response(res,200,{id_token:jwt,access_token:'mock-access-token-never-persisted',refresh_token:'mock-refresh-token-never-persisted'});
   }
   response(res,404,{error:'missing route'});
@@ -461,3 +461,47 @@ test('UI never retrieves a client secret; replacing, clearing, and reverting tak
   assert.deepEqual((await getSettings(cookie)).fields.OIDC_CLIENT_SECRET,{source:'env',configured:true});
   await verifyOwner();
 }));
+
+test('Casdoor viewers share only authorized groups; owner-only fields and endpoints remain private',async()=>{
+  const auth=await callback(await flow());
+  const cookie=auth.headers.getSetCookie().find(x=>x.startsWith('__Host-waymark=')).split(';')[0];
+  const call=(path,method='GET',body,session=cookie)=>fetch(base+path,{method,headers:{cookie:session,origin:base,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const saved=[];
+  try{
+    for(const group of ['Fixture shared','Fixture owner only']){
+      const r=await call('/api/bookmarks','POST',{title:group,url:'https://example.invalid/',group,tags:['tag'],visibility:'private',pinned:false,note:'Owner note not shared',alternates:[{mode:'home',label:'Owner URL',url:'https://home.invalid/'}]});
+      assert.equal(r.status,201,await r.clone().text());saved.push((await r.json()).id);
+    }
+    const admin=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    await admin.goto(base);await admin.getByRole('button',{name:'登录',exact:true}).click();await admin.getByRole('link',{name:'SSO 登录',exact:true}).click();
+    await admin.getByRole('button',{name:'管理',exact:true}).click();await admin.getByRole('button',{name:'分组访问权限'}).click();
+    await admin.locator('#group-access-form [name=target]').selectOption('Fixture shared');
+    await admin.locator('#group-access-form [name=subs]').fill('fixture-only-sub');
+    await admin.locator('#group-access-form [name=groups]').fill('fixture/team');
+    if(process.env.WAYMARK_SHOTS)await admin.screenshot({path:join(process.env.WAYMARK_SHOTS,'group-access-mobile.png')});
+    admin.once('dialog',d=>d.accept());await admin.getByRole('button',{name:'保存分组权限'}).click();await admin.getByText('已保存分组权限。').waitFor();
+    await admin.close();
+    await checkBlocked(await callback(await flow({subject:'stranger',groups:'fixture/team'})));
+    for(const options of [{subject:'fixture-only-sub'},{subject:'another-sub',groups:['fixture/team']}]){
+      const approved=await callback(await flow(options));const viewer=approved.headers.getSetCookie().find(x=>x.startsWith('__Host-waymark=v.'))?.split(';')[0];assert.ok(viewer);
+      const results=await (await call('/api/bookmarks','GET',null,viewer)).json();assert.equal(results.authenticated,false);assert.equal(results.viewer,true);
+      const item=results.bookmarks.find(b=>b.id===saved[0]);assert.ok(item);assert.equal(item.note,undefined);assert.equal(item.alternates,undefined);
+      assert.ok(!results.bookmarks.some(b=>b.id===saved[1]));
+      for(const path of ['/api/admin/settings','/api/admin/group-access','/api/export','/api/read-later'])assert.equal((await call(path,'GET',null,viewer)).status,401);
+      assert.equal((await call(`/api/bookmarks/${saved[0]}`,'DELETE',null,viewer)).status,401);
+      if(options.groups){
+        const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});next=options;
+        await page.goto(base);await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByRole('link',{name:'SSO 登录',exact:true}).click();
+        await page.getByRole('link',{name:'Fixture shared',exact:true}).waitFor();
+        assert.equal(await page.getByRole('button',{name:'管理',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'稍后读',exact:true}).count(),0);
+        await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByRole('button',{name:'登录',exact:true}).waitFor();
+        assert.equal(await page.getByRole('link',{name:'Fixture shared',exact:true}).count(),0);await page.close();
+      }
+    }
+    const previous=await callback(await flow({subject:'another-sub',groups:['fixture/team']}));
+    const viewer=previous.headers.getSetCookie().find(x=>x.startsWith('__Host-waymark=v.')).split(';')[0];
+    assert.equal((await call('/api/admin/group-access','PUT',{name:'Fixture shared',subs:[],groups:[]})).status,200);
+    assert.ok(!(await (await call('/api/bookmarks','GET',null,viewer)).json()).bookmarks.some(b=>b.id===saved[0]));
+    const guests=await (await call('/api/bookmarks','GET',null,'')).json();assert.equal(guests.bookmarks.length,7);
+  }finally{await call('/api/admin/group-access','PUT',{name:'Fixture shared',subs:[],groups:[]});for(const id of saved)await call(`/api/bookmarks/${id}`,'DELETE');}
+});

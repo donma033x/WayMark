@@ -373,3 +373,36 @@ test('mobile: add-to-home-screen guidance, manifest and safe Chrome/Edge HTML im
   assert.ok(!(await (await req('/api/bookmarks')).text()).includes('browser-import'));
   await req(`/api/bookmarks/${item.id}`,{cookie,method:'DELETE'});await page.close();
 });
+
+test('read-later is independent and private, survives reload, and deletes in one tap on mobile',async t=>{
+  if(remote)return t.skip('Only local feature fixture');
+  assert.equal((await req('/api/read-later')).status,401);
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await page.goto(base);await page.locator('#login-toggle').click();await page.locator('#login-form [name=password]').fill(pass);await page.locator('#password-submit').click();
+  await page.getByRole('button',{name:'稍后读',exact:true}).click();
+  await page.getByRole('textbox',{name:'稍后读网址'}).fill('https://qa-inbox.example/test');await page.getByRole('button',{name:'加入稍后读'}).click();
+  await page.getByRole('link',{name:'qa-inbox.example'}).waitFor();
+  assert.ok(await page.locator('#catalog').isHidden());
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'read-later-mobile.png')});
+  const cookie=await login();
+  assert.equal((await req('/api/read-later',{method:'POST',cookie,origin:'https://foreign.invalid',body:{url:'https://qa-inbox.example/test'}})).status,403);
+  assert.equal((await req('/api/read-later',{method:'POST',cookie,body:{url:'javascript:void(0)'}})).status,422);
+  assert.equal((await (await req('/api/read-later',{method:'POST',cookie,body:{url:'https://qa-inbox.example/test'}})).json()).already,true);
+  assert.ok(!(await (await req('/api/export?scope=owner',{cookie})).text()).includes('qa-inbox.example'));
+  await page.reload();await page.getByRole('button',{name:'稍后读',exact:true}).click();await page.getByRole('button',{name:'已读删除 qa-inbox.example'}).click();await page.getByText('暂时没有稍后读链接。').waitFor();
+  assert.deepEqual((await (await req('/api/read-later',{cookie})).json()).items,[]);
+  await page.close();
+});
+
+test('browser import accepts localized Firefox, Safari and GBK IE exports and rejects non-HTML backups',async t=>{
+  if(remote)return t.skip('Only local feature fixture');
+  const page=await browser.newPage({viewport:{width:1360,height:900}});
+  await page.goto(base);await page.locator('#login-toggle').click();await page.locator('#login-form [name=password]').fill(pass);await page.locator('#password-submit').click();
+  await page.getByRole('button',{name:'管理',exact:true}).click();await page.locator('#browser-group').fill('跨浏览器导入测试');
+  for(const [file,counts,title] of [['firefox-bookmarks.html','可导入 3 条 · 跳过重复 0 条 · 跳过非网页链接 3 条','菜单里的网页'],['safari-bookmarks.html','可导入 1 条 · 跳过重复 0 条 · 跳过非网页链接 1 条','收藏 & 阅读'],['ie-bookmarks-gbk.html','可导入 1 条 · 跳过重复 0 条 · 跳过非网页链接 1 条','旧版收藏']]){
+    await page.locator('#browser-file').setInputFiles(join('tests','fixtures',file));await page.locator('#browser-preview').click();
+    await page.locator('#browser-summary').getByText(new RegExp(counts)).waitFor();await page.locator('#browser-summary').getByText(title,{exact:false}).waitFor();
+  }
+  await page.locator('#browser-file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from('{"children":[]}')});
+  await page.locator('#browser-preview').click();await page.getByText(/未找到书签/).waitFor();assert.ok(await page.locator('#browser-commit').isHidden());await page.close();
+});

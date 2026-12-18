@@ -1,4 +1,4 @@
-import {parseBrowserBookmarks} from './browser-bookmarks.js';
+import {parseBrowserBookmarks,decodeBookmarkFile} from './browser-bookmarks.js';
 import {chooseAddress} from './address-choice.js';
 const landing=new URL(location.href);
 const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
@@ -31,6 +31,7 @@ placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
+const groupAccessDialog=$('#group-access-dialog'),groupAccessForm=$('#group-access-form');
 const runtimeDialog=$('#runtime-dialog'),runtimeForm=$('#runtime-form'),runtimeFields=$('#runtime-fields');
 const networkNames={home:'家中 / 内网',vpn:'VPN',other:'其他'};
 let network='auto', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
@@ -67,7 +68,7 @@ $('#search-icon').replaceChildren(icon('search',17));
 const el=(tag,cls,text)=>{const n=document.createElement(tag); if(cls)n.className=cls; if(text!==undefined)n.textContent=text; return n;};
 const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
-const state={items:[],auth:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO 登录',passwordEnabled:false};
+const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO 登录',passwordEnabled:false};
 let editing=null, version=0;
 let broadcast;
 try { broadcast = new BroadcastChannel('waymark-auth'); } catch {}
@@ -80,9 +81,9 @@ async function api(path,opts={}) {
   return data;
 }
 function clearPrivate(){
-  version++; state.auth=false; state.items=state.items.filter(i=>i.visibility==='public');
+  version++; state.auth=false;state.viewer=false;clearInbox(); state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
-  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog])if(d.open)d.close();
+  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog])if(d.open)d.close();
   editForm.reset(); editing=null; moving=null; orderMode=false; network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
 async function load(){
@@ -90,8 +91,8 @@ async function load(){
   try{
     const data=await api('bookmarks'+location.search);
     if(id!==version)return;
-    if(state.auth&&!data.authenticated) clearPrivate();
-    state.items=data.bookmarks;state.auth=data.authenticated;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO 登录';state.passwordEnabled=data.passwordEnabled===true;
+    if(state.auth&&!data.authenticated||state.viewer&&!data.viewer) clearPrivate();
+    state.items=data.bookmarks;state.auth=data.authenticated;state.viewer=data.viewer===true;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO 登录';state.passwordEnabled=data.passwordEnabled===true;
   } catch { if(id!==version)return; clearPrivate(); state.error='书签暂时无法加载。'; }
   state.loaded=true; render();
 }
@@ -136,15 +137,18 @@ function card(item){
 }
 const countGroups=items=>{const map=new Map();for(const item of items)map.set(item.group,(map.get(item.group)||0)+1);return map;};
 function render(){
-  $('#sso-entry').hidden=!state.sso;$('#sso-entry').textContent=state.ssoLabel;$('#sso-hint').hidden=!(state.sso&&state.passwordEnabled);$('#password-field').hidden=!state.passwordEnabled;$('#password-submit').hidden=!state.passwordEnabled;loginForm.elements.password.disabled=!state.passwordEnabled;loginToggle.hidden=!(state.auth||state.passwordEnabled||state.sso);
-  loginToggle.textContent=state.auth?'退出登录':'登录'; add.hidden=!state.auth;$('#tools-toggle').hidden=!state.auth;$('#order-tip').hidden=!orderMode;list.classList.toggle('ordering',orderMode);search.disabled=orderMode;
-  $('#access-label').textContent=state.auth?'已登录 · 管理模式':'公开导航';
+  $('#sso-entry').hidden=!state.sso;$('#sso-entry').textContent=state.ssoLabel;$('#sso-hint').hidden=!(state.sso&&state.passwordEnabled);$('#password-field').hidden=!state.passwordEnabled;$('#password-submit').hidden=!state.passwordEnabled;loginForm.elements.password.disabled=!state.passwordEnabled;loginToggle.hidden=!(state.auth||state.viewer||state.passwordEnabled||state.sso);
+  loginToggle.textContent=(state.auth||state.viewer)?'退出登录':'登录'; add.hidden=!state.auth;$('#tools-toggle').hidden=!state.auth;$('#order-tip').hidden=!orderMode;list.classList.toggle('ordering',orderMode);search.disabled=orderMode;
+  $('#access-label').textContent=state.auth?'已登录 · 管理模式':state.viewer?'已登录 · 分组访问':'公开导航';
   const scope = state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
   const groupMap=countGroups(scope); const names=[...groupMap.keys()].sort(collator.compare);
   if(state.group!==null && !groupMap.has(state.group))state.group=null;
   const choices=[['all','全部书签','grid',state.items.length],['public','公开书签','globe',state.items.filter(v=>v.visibility==='public').length]];
-  if(state.auth)choices.push(['private','私密书签','lock',state.items.filter(v=>v.visibility==='private').length]);
-  views.replaceChildren(...choices.map(([key,name,ic,num])=>button('navitem',name,state.view===key&&state.group===null,()=>{state.view=key;state.group=null;state.tag=null;render();},ic,num)));
+  if(state.auth||state.viewer)choices.push(['private','私密书签','lock',state.items.filter(v=>v.visibility==='private').length]);
+  const inInbox=state.auth&&state.view==='inbox';
+  $('#inbox').hidden=!inInbox;$('#catalog').hidden=inInbox;
+  views.replaceChildren(...choices.map(([key,name,ic,num])=>button('navitem',name,state.view===key&&state.group===null,()=>{state.view=key;state.group=null;state.tag=null;render();},ic,num)),...(state.auth?[button('navitem','稍后读',inInbox,()=>{state.view='inbox';state.group=null;state.tag=null;render();loadInbox();},'folder')]:[]));
+  if(inInbox){groups.replaceChildren(...[...countGroups(state.items)].sort((a,b)=>collator.compare(a[0],b[0])).map(([name,n])=>button('navitem',name,false,()=>{state.view='all';state.group=name;state.tag=null;render();},'folder',n)));return;}
   groups.replaceChildren(...names.map(n=>button('navitem',n,state.group===n,()=>{state.group=state.group===n?null:n;state.tag=null;render();},'folder',groupMap.get(n))));
   const byGroup=state.group===null?scope:scope.filter(i=>i.group===state.group);
   const tagMap=new Map();for(const i of byGroup) for(const t of i.tags)if(!tagMap.has(fold(t)))tagMap.set(fold(t),t);
@@ -236,14 +240,14 @@ document.addEventListener('click',e=>{const b=e.target.closest('button:not(.tag)
 let toastTimer;
 function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;t.textContent='';},3000);}
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
-for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
+for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog,groupAccessDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
 editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());
 toolsDialog.addEventListener('close',()=>{resetImport(true);resetBrowserImport(true);});
 moveDialog.addEventListener('close',()=>{moving=null;moveForm.reset();});
 loginToggle.addEventListener('click',async()=>{
-  if(!state.auth){error(loginForm);loginDialog.showModal();(state.sso?$('#sso-entry'):loginForm.elements.password).focus();return;}
+  if(!state.auth&&!state.viewer){error(loginForm);loginDialog.showModal();(state.sso?$('#sso-entry'):loginForm.elements.password).focus();return;}
   loginToggle.disabled=true;
   try{await api('logout',{method:'POST'});clearPrivate();broadcast?.postMessage('changed');await load();say(state.sso?'已退出路标。单点登录服务的会话未退出。':'已退出登录。');}catch(e){say(e.message);}finally{loginToggle.disabled=false;}
 });
@@ -252,7 +256,7 @@ loginForm.addEventListener('submit',async e=>{
   try{await api('login'+location.search,{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('已登录。');}
   catch(e){error(loginForm,e.message);loginForm.elements.password.select();}finally{submit.disabled=false;}
 });
-function visibilityHint(){const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'所有访客都能看到这条书签。':'只有登录后才能看到这条书签。';}
+function visibilityHint(){const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'所有访客都能看到这条书签。':'仅管理者及获该分组授权的用户可见。';}
 function openEditor(item){
   if(!state.auth)return;
   editing=item??null;error(editForm);editForm.reset();
@@ -447,7 +451,7 @@ $('#browser-preview').addEventListener('click',async e=>{
   if(file.size>1400000){error(toolsDialog,'文件过大（最多 1.4 MB）。');return;}
   const version=browserPreviewVersion;e.target.disabled=true;
   try{
-    const {data,skipped}=parseBrowserBookmarks(await file.text(),{group,visibility});
+    const {data,skipped}=parseBrowserBookmarks(decodeBookmarkFile(await file.arrayBuffer()),{group,visibility});
     const form={data,preservePublic:visibility==='public'};
     const result=await api('import/preview',{method:'POST',body:form});
     if(!toolsDialog.open||version!==browserPreviewVersion)return;
@@ -466,11 +470,68 @@ browserCommit.addEventListener('click',async()=>{
   try{const {added}=await api('import/commit',{method:'POST',body:plan});resetBrowserImport(true);await load();say(`已导入 ${added} 条书签。`);}
   catch(err){resetBrowserImport();error(toolsDialog,err.message);}finally{browserCommit.disabled=false;}
 });
+const inboxForm=$('#inbox-form'),inboxItems=$('#inbox-items');let inboxVersion=0;
+function clearInbox(){inboxVersion++;inboxForm.reset();error(inboxForm);inboxItems.replaceChildren();}
+async function loadInbox(){
+  const stamp=++inboxVersion;
+  try{
+    const {items}=await api('read-later');
+    if(!state.auth||stamp!==inboxVersion)return;
+    inboxItems.replaceChildren(...(items.length?items.map(item=>{
+      const row=el('div','inbox-row'),label=el('div','inbox-link'),a=el('a','',item.title),done=el('button','button quiet','已读删除');
+      a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';label.append(a,el('div','domain',new URL(item.url).hostname));
+      done.type='button';done.setAttribute('aria-label',`已读删除 ${item.title}`);
+      done.addEventListener('click',async()=>{done.disabled=true;try{await api(`read-later/${item.id}`,{method:'DELETE'});row.remove();if(!inboxItems.children.length)await loadInbox();say('已从稍后读移除。');}catch(err){error(inboxForm,err.message);done.disabled=false;}});
+      row.append(label,done);return row;
+    }):[el('p','empty','暂时没有稍后读链接。')]));
+  }catch(err){if(stamp===inboxVersion)error(inboxForm,err.message);}
+}
+inboxForm.addEventListener('submit',async event=>{
+  event.preventDefault();if(!state.auth)return;
+  const submit=inboxForm.querySelector('[type=submit]');submit.disabled=true;error(inboxForm);
+  const url=inboxForm.elements.url.value;
+  try{const result=await api('read-later',{method:'POST',body:{url}});inboxForm.reset();if(state.auth)await loadInbox();say(result.already?'这条链接已在稍后读。':'已加入稍后读。');}
+  catch(err){if(state.auth)error(inboxForm,err.message);}finally{submit.disabled=false;}
+});
+const accessFields=groupAccessForm.querySelector('fieldset');
+let accessVersion=0,accessData=[];
+function showGrants(){
+  const {target,subs,groups}=groupAccessForm.elements,name=target.value;
+  const matches=accessData.filter(g=>g.name===name);
+  subs.value=matches.filter(g=>g.kind==='sub').map(g=>g.value).join('\n');
+  groups.value=matches.filter(g=>g.kind==='group').map(g=>g.value).join('\n');
+}
+groupAccessForm.elements.target.addEventListener('change',showGrants);
+groupAccessDialog.addEventListener('close',()=>{accessVersion++;accessData=[];groupAccessForm.reset();groupAccessForm.elements.target.replaceChildren();});
+$('#group-access-open').addEventListener('click',async()=>{
+  toolsDialog.close();error(groupAccessForm);accessFields.disabled=true;groupAccessDialog.showModal();const stamp=++accessVersion;
+  try{
+    const data=await api('admin/group-access');
+    if(stamp!==accessVersion||!groupAccessDialog.open)return;
+    if(!data.available){error(groupAccessForm,'请先在当前网址配置有效的 SSO。');return;}
+    accessData=data.grants;
+    const names=[...new Set([...data.groups,...data.grants.map(g=>g.name)])].sort(collator.compare);
+    if(!names.length){error(groupAccessForm,'请先添加一个书签分组。');return;}
+    groupAccessForm.elements.target.replaceChildren(...names.map(name=>el('option','',name)));
+    if(names.includes(state.group))groupAccessForm.elements.target.value=state.group;
+    showGrants();accessFields.disabled=false;
+  }catch(err){if(stamp===accessVersion)error(groupAccessForm,err.message);}
+});
+groupAccessForm.addEventListener('submit',async e=>{
+  e.preventDefault();if(accessFields.disabled||!state.auth)return;
+  const {target,subs,groups}=groupAccessForm.elements;
+  const split=text=>[...new Set(text.split(/\r?\n/u).map(s=>s.trim()).filter(Boolean))];
+  const body={name:target.value,subs:split(subs.value),groups:split(groups.value)};
+  if((body.subs.length||body.groups.length)&&!confirm(`允许指定的账号或群组查看「${body.name}」中的私密书签。保存？`))return;
+  accessFields.disabled=true;error(groupAccessForm);const stamp=accessVersion;
+  try{await api('admin/group-access',{method:'PUT',body});if(stamp===accessVersion)groupAccessDialog.close();say('已保存分组权限。');}
+  catch(err){if(stamp===accessVersion){error(groupAccessForm,err.message);accessFields.disabled=false;}}
+});
 if(broadcast)broadcast.onmessage=()=>{clearPrivate();load();};
-window.addEventListener('pagehide',()=>{if(state.auth)clearPrivate();});
+window.addEventListener('pagehide',()=>{if(state.auth||state.viewer)clearPrivate();});
 window.addEventListener('pageshow',e=>{if(e.persisted)load();});
 async function start(){
-  if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('单点登录未完成。请确认使用路标管理员的账号，再重试。');}
+  if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('单点登录未完成。请确认账号有路标或分组权限，再重试。');}
   if(urlPassword!==undefined){
     try{
       const login=api('login',{method:'POST',body:{password:urlPassword,fromURL:true}});

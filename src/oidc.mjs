@@ -1,3 +1,4 @@
+import {validClaim,claimsList} from './access.mjs';
 import {allowLoginAttempt} from './login-limit.mjs';
 import {createLocalJWKSet,jwtVerify} from 'jose';
 const TRANSACTION_COOKIE='__Host-waymark-oidc';
@@ -139,8 +140,10 @@ export async function handleOIDC(request,env,{security,createSession,generation}
     if(typeof tokens.id_token!=='string'||tokens.id_token.length>18000)return deny();
     const keys=createLocalJWKSet(await fetchJSON(provider.jwks));
     const {payload}=await jwtVerify(tokens.id_token,keys,{issuer:config.issuer,audience:config.clientId,algorithms:[config.algorithm],requiredClaims:['sub','iat','exp','nonce'],maxTokenAge:'10m',clockTolerance:'10s'});
-    if(payload.nonce!==flow.nonce||payload.sub!==config.ownerSub||(Array.isArray(payload.aud)&&payload.aud.length>1&&payload.azp!==config.clientId)||(payload.azp!==undefined&&payload.azp!==config.clientId))return deny();
-    const session=await createSession(config);
+    if(payload.nonce!==flow.nonce||(payload.sub!==config.ownerSub&&!validClaim(payload.sub))||(Array.isArray(payload.aud)&&payload.aud.length>1&&payload.azp!==config.clientId)||(payload.azp!==undefined&&payload.azp!==config.clientId))return deny();
+    const identity=payload.sub===config.ownerSub?null:{sub:payload.sub,groups:claimsList(payload.groups)??[]};
+    const session=await createSession(config,identity);
+    if(!session)return deny();
     return redirect('/',{transaction:close,session,headers:security});
   } catch {return deny();}
 }

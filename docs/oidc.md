@@ -73,3 +73,9 @@ UPDATE runtime_settings
 SET revision = revision + 1, oidc_generation = oidc_generation + 1
 WHERE id = 1;
 ```
+
+### 让其他 Casdoor 用户只读访问指定分组
+
+管理员在「管理 → 分组访问权限」选择路标分组。每行填一个 Casdoor 用户的签名 `sub`（用户 ID，不是邮箱或登录名），或一个签名 ID token 的 `groups` 值（默认格式如 `组织/群组`）。两种匹配满足其一即可。Casdoor 的默认 JWT 格式包含群组；JWT-Custom 需要选中 Groups，若 ID token 未提供数组，则只有 `sub` 匹配有效。不请求 UserInfo，也不接受用户名或角色名代替 `sub`。参考 [Casdoor token 格式](https://casdoor.ai/docs/token/overview/)。
+
+授权者 SSO 登录后可查看被授权分组里的私密书签；不能编辑、导出或查看私密备注、备用网址与管理员的稍后读。公开书签和访客不受影响。清空名单会立刻撤销对应分组授权；在 Casdoor 中修改群组后，路标在该访客重新登录时读取新成员身份，访客会话最多保留 30 分钟。权限按当前 OIDC issuer/client ID 和分组名称记录。移动书签时使用目标分组的权限；删除最后一条书签后，新建的同名分组仍使用原有权限，除非先清空。修改授权不会自动发消息给任何人。

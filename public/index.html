@@ -44,7 +44,7 @@
       <p>把喜欢的链接放在一起。需要时，搜一下就能找到。</p>
       <label class="search" for="search"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="搜索站名、网址、分组或标签" autocomplete="off" enterkeyhint="search" aria-describedby="search-keys"><span id="search-keys" class="sr-only">输入后可用方向键选择，回车打开，Esc 清空。</span><kbd aria-hidden="true">/</kbd></label></div>
     </section>
-    <section class="catalog" aria-labelledby="results-title">
+    <section id="catalog" class="catalog" aria-labelledby="results-title">
       <div class="catalog-head"><div><div class="section-label">目录</div><h2 id="results-title">全部书签</h2></div><span id="results-count" aria-live="polite"></span></div>
       <div id="order-tip" class="order-tip" hidden>排序模式：拖到同类卡片前，或拖到分组标题末尾。也可点「移动」。<button type="button" id="order-done" class="button quiet">结束排序</button></div>
       <div id="tags" class="tags" aria-label="按标签筛选"></div>
@@ -58,6 +58,12 @@
         </div></div>
       </template>
     </section>
+    <section id="inbox" class="catalog" aria-labelledby="inbox-title" hidden>
+      <div class="catalog-head"><div><div class="section-label">私密收件箱</div><h2 id="inbox-title">稍后读</h2></div></div>
+      <form id="inbox-form" class="inbox-form"><input name="url" type="url" inputmode="url" required maxlength="2000" aria-label="稍后读网址" placeholder="粘贴网址，例如 https://…"><button type="submit" class="button primary">加入稍后读</button><p class="error" role="alert" hidden></p></form>
+      <p class="hint">临时保存的链接不会出现在书签目录里。看完点「已读删除」。</p>
+      <div id="inbox-items" aria-live="polite"></div>
+    </section>
     <footer class="footer"><span>路标 · WAYMARK</span><button type="button" id="install-app" class="button quiet" hidden>添加到主屏幕</button><a class="footer-profile" href="https://github.com/donma033x" target="_blank" rel="noopener noreferrer" aria-label="GitHub 主页" title="GitHub 主页"><img src="/github-mark.svg" width="17" height="17" alt=""></a></footer>
   </main>
 </div>
@@ -66,7 +72,7 @@
 <dialog id="login-dialog" aria-labelledby="login-title">
   <form id="login-form" class="form">
     <header class="dialog-head"><div><div class="section-label">私密空间</div><h2 id="login-title">登录路标</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
-    <p class="hint">登录后可以查看私密书签，也可以管理目录。</p><a id="sso-entry" class="button primary wide" href="/auth/oidc/start" hidden>SSO 登录</a><p id="sso-hint" class="hint" hidden>也可以用路标密码登录。</p>
+    <p class="hint">管理者可以编辑目录。获授权的 Casdoor 用户可查看相应的分组。</p><a id="sso-entry" class="button primary wide" href="/auth/oidc/start" hidden>SSO 登录</a><p id="sso-hint" class="hint" hidden>也可以用路标密码登录。</p>
     <label id="password-field">管理密码<input name="password" type="password" required maxlength="300" autocomplete="current-password"></label>
     <p class="error" role="alert" hidden></p>
     <button id="password-submit" class="button primary wide" type="submit">登录</button>
@@ -94,13 +100,22 @@
 <dialog id="tools-dialog" aria-labelledby="tools-title">
   <div class="form"><header class="dialog-head"><div><div class="section-label">书签管理</div><h2 id="tools-title">管理目录</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
     <button id="runtime-settings-open" class="button quiet" type="button">登录与 SSO 设置</button>
+    <button id="group-access-open" class="button quiet" type="button">分组访问权限</button>
     <button id="start-order" class="button quiet" type="button">开始排序</button>
     <div id="address-setting" class="tool-section"><h3>本次访问的打开方式</h3><label>默认地址类型<select id="address-choice"><option value="auto">自动选择</option><option value="primary">主地址</option><option value="home">家中 / 内网</option><option value="vpn">VPN</option><option value="other">其他</option></select></label><p class="hint">自动按打开路标时的网址判断家中或 VPN，不探测网络。可以在此手动覆盖，或在卡片上选择单个地址。没有匹配的备用网址时使用主地址。</p></div>
     <div class="tool-section"><h3>分享和备份</h3><p class="hint">公开分享只含公开书签，不含私密备注和备用网址。</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">导出公开书签</button><button id="export-owner" class="button quiet" type="button">下载完整备份</button></div></div>
     <div class="tool-section"><h3>导入路标 JSON</h3><label>选择备份文件<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" class="motion-switch" role="switch" id="import-public">保留文件中的公开标记</label><p class="hint">默认导入为私密。重复网址会跳过，不覆盖现有书签。先预览，再写入。</p><button type="button" class="button quiet" id="import-preview">预览导入</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>确认导入</button></div>
-    <div class="tool-section"><h3>导入 Chrome / Edge 书签</h3><label>书签 HTML 文件<input type="file" id="browser-file" accept=".html,.htm,text/html"></label><div class="field-row"><label>目标分组<input id="browser-group" maxlength="40" list="group-options" placeholder="选择或新建分组"></label><label>可见范围<select id="browser-visibility"><option value="private">私密</option><option value="public">公开</option></select></label></div><p class="hint">浏览器文件夹展开到所选分组。只导入 HTTP(S) 链接，重复网址不覆盖。先预览再确认。</p><button type="button" id="browser-preview" class="button quiet">预览浏览器书签</button><div id="browser-summary" hidden></div><button type="button" id="browser-commit" class="button primary" hidden>确认导入浏览器书签</button></div>
+    <div class="tool-section"><h3>导入浏览器书签</h3><label>书签 HTML 文件（Chrome、Edge、Firefox、Safari 等）<input type="file" id="browser-file" accept=".html,.htm,text/html"></label><div class="field-row"><label>目标分组<input id="browser-group" maxlength="40" list="group-options" placeholder="选择或新建分组"></label><label>可见范围<select id="browser-visibility"><option value="private">私密</option><option value="public">公开</option></select></label></div><p class="hint">浏览器文件夹展开到所选分组。只导入 HTTP(S) 链接，重复网址不覆盖。先预览再确认。</p><button type="button" id="browser-preview" class="button quiet">预览浏览器书签</button><div id="browser-summary" hidden></div><button type="button" id="browser-commit" class="button primary" hidden>确认导入浏览器书签</button></div>
     <p class="error" role="alert" hidden></p>
   </div>
+</dialog>
+<dialog id="group-access-dialog" aria-labelledby="group-access-title">
+  <form id="group-access-form" class="form" autocomplete="off">
+    <header class="dialog-head"><h2 id="group-access-title">分组访问权限</h2><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+    <p class="hint">指定的 Casdoor 用户或群组通过 SSO 登录后，可以查看这个分组内的私密书签。管理权限、备注和备用网址不会共享；公开书签仍对所有访客可见。</p>
+    <fieldset class="tool-section" disabled><label>书签分组<select name="target" required></select></label><label>允许的用户 sub（每行一个）<textarea name="subs" rows="3" maxlength="12800" placeholder="Casdoor 用户 ID，不是用户名"></textarea></label><label>允许的 Casdoor 群组（每行一个）<textarea name="groups" rows="3" maxlength="12800" placeholder="例如：built-in/team"></textarea></label><button type="submit" class="button primary">保存分组权限</button></fieldset>
+    <p class="error" role="alert" hidden></p>
+  </form>
 </dialog>
 <dialog id="runtime-dialog" aria-labelledby="runtime-title">
   <form class="form" id="runtime-form" autocomplete="off">

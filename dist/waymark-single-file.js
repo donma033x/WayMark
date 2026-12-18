@@ -48,6 +48,13 @@ SOFTWARE.
 
 */
 
+// src/access.mjs
+var validClaim = (value) => typeof value == "string" && value.length > 0 && value.length <= 255 && value.trim() === value && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value);
+function claimsList(value, limit = 100) {
+  return Array.isArray(value) && value.length <= limit && value.every(validClaim) ? [...new Set(value)] : null;
+}
+var grantMatch = "provider=? AND ((kind='sub' AND value=?) OR (kind='group' AND value IN (SELECT value FROM json_each(?))))";
+
 // src/login-limit.mjs
 var enc = new TextEncoder(), perMinute = 10;
 async function allowLoginAttempt(request, env, kind) {
@@ -1128,9 +1135,9 @@ async function handleOIDC(request, env, { security: security2, createSession: cr
     let tokens = await fetchJSON(provider.token, { method: "POST", headers, body: form });
     if (typeof tokens.id_token != "string" || tokens.id_token.length > 18e3) return deny();
     let keys = createLocalJWKSet(await fetchJSON(provider.jwks)), { payload } = await jwtVerify(tokens.id_token, keys, { issuer: config.issuer, audience: config.clientId, algorithms: [config.algorithm], requiredClaims: ["sub", "iat", "exp", "nonce"], maxTokenAge: "10m", clockTolerance: "10s" });
-    if (payload.nonce !== flow.nonce || payload.sub !== config.ownerSub || Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId || payload.azp !== void 0 && payload.azp !== config.clientId) return deny();
-    let session = await createSession2(config);
-    return redirect("/", { transaction: close, session, headers: security2 });
+    if (payload.nonce !== flow.nonce || payload.sub !== config.ownerSub && !validClaim(payload.sub) || Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId || payload.azp !== void 0 && payload.azp !== config.clientId) return deny();
+    let identity = payload.sub === config.ownerSub ? null : { sub: payload.sub, groups: claimsList(payload.groups) ?? [] }, session = await createSession2(config, identity);
+    return session ? redirect("/", { transaction: close, session, headers: security2 }) : deny();
   } catch {
     return deny();
   }
@@ -1192,7 +1199,7 @@ async function saveSettings(db, settings, next, bumpOIDC) {
 }
 
 // src/worker.mjs
-var oidcGeneration = /* @__PURE__ */ Symbol("oidcGeneration"), encoder3 = new TextEncoder(), SESSION = "__Host-waymark", MAX_AGE = 43200, MAX_BOOKMARKS = 1e3, MAX_CATALOG_BYTES = 45e4, storedBytes = "length(CAST(title||url||description||group_name||tags_json||visibility||card_size||private_note||alternate_json AS BLOB))", uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, seedId = /^seed-[a-z]+$/, adminVerifier = /^[a-f\d]{32}\.[a-f\d]{64}$/, security = {
+var oidcGeneration = /* @__PURE__ */ Symbol("oidcGeneration"), encoder3 = new TextEncoder(), SESSION = "__Host-waymark", MAX_AGE = 43200, VIEWER_AGE = 1800, providerKey = async (config) => asHex(await sha(JSON.stringify([config.issuer, config.clientId]))), viewerDigest = async (config, host, token) => asHex(await sha(`viewer:${oidcIdentityKey(config)}:${config.generation}:${host}:${token}`)), MAX_BOOKMARKS = 1e3, MAX_CATALOG_BYTES = 45e4, storedBytes = "length(CAST(title||url||description||group_name||tags_json||visibility||card_size||private_note||alternate_json AS BLOB))", uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, seedId = /^seed-[a-z]+$/, adminVerifier = /^[a-f\d]{32}\.[a-f\d]{64}$/, security = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
@@ -1238,16 +1245,21 @@ async function loginOptions(env, url) {
   return { sso, password, passwordSession, passwordURL, effectiveMode: effective, label: loginLabel(env) };
 }
 async function sessionDigest(request, env, options = null, optionsForRevocation = !1) {
-  let match = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)__Host-waymark=(s\.)?([a-f\d]{64})(?:;|$)/);
+  let match = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)__Host-waymark=([sv]\.)?([a-f\d]{64})(?:;|$)/);
   if (!match) return null;
   let url = new URL(request.url);
   if (match[1]) {
-    let config = options ? options.sso : oidcSettings(env, url.origin);
-    return config ? asHex(await sha(`oidc:${oidcIdentityKey(config)}:${url.host}:${match[2]}`)) : null;
+    let config = options ? options.sso : oidcSettings(env, url.origin, env[oidcGeneration]);
+    return config ? match[1] === "v." ? viewerDigest(config, url.host, match[2]) : asHex(await sha(`oidc:${oidcIdentityKey(config)}:${url.host}:${match[2]}`)) : null;
   }
   return !adminVerifier.test(env.ADMIN_VERIFIER ?? "") || !optionsForRevocation && !(options ?? await loginOptions(env, url)).passwordSession ? null : asHex(await sha(`${env.ADMIN_VERIFIER}:${url.host}:${match[2]}`));
 }
-async function createSession(env, url, config = null) {
+async function createSession(env, url, config = null, identity = null) {
+  if (identity) {
+    let token2 = randomHex(32), digest3 = await viewerDigest(config, url.host, token2), stamp2 = epoch2(), groups = JSON.stringify(identity.groups);
+    return (await env.DB.prepare(`INSERT INTO sessions (digest,expires_at,viewer_sub,viewer_groups)
+      SELECT ?,?,?,? WHERE (SELECT oidc_generation FROM runtime_settings WHERE id=1)=? AND EXISTS (SELECT 1 FROM group_grants WHERE ${grantMatch})`).bind(digest3, stamp2 + VIEWER_AGE, identity.sub, groups, config.generation, await providerKey(config), identity.sub, groups).run()).meta.changes ? cookie(`v.${token2}`, VIEWER_AGE) : null;
+  }
   let token = randomHex(32), stamp = epoch2(), digest2 = asHex(await sha(config ? `oidc:${oidcIdentityKey(config)}:${url.host}:${token}` : `${env.ADMIN_VERIFIER}:${url.host}:${token}`)), statements = [env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(stamp)];
   if (config) {
     let current = "WHERE (SELECT oidc_generation FROM runtime_settings WHERE id=1)=?";
@@ -1262,7 +1274,12 @@ async function createSession(env, url, config = null) {
 }
 async function authenticated(request, env, options = null) {
   let digest2 = await sessionDigest(request, env, options);
-  return !!digest2 && !!await env.DB.prepare("SELECT 1 FROM sessions WHERE digest = ? AND expires_at > ?").bind(digest2, epoch2()).first();
+  return !!digest2 && !!await env.DB.prepare("SELECT 1 FROM sessions WHERE digest = ? AND expires_at > ? AND viewer_sub IS NULL").bind(digest2, epoch2()).first();
+}
+async function viewerSession(request, env, options) {
+  if (!options.sso || !/(?:^|;\s*)__Host-waymark=v\./.test(request.headers.get("Cookie") || "")) return null;
+  let digest2 = await sessionDigest(request, env, options);
+  return digest2 && env.DB.prepare("SELECT viewer_sub,viewer_groups FROM sessions WHERE digest=? AND expires_at>? AND viewer_sub IS NOT NULL").bind(digest2, epoch2()).first();
 }
 async function readJSON(req, max = 16e3) {
   /^application\/json(?:\s*;|$)/i.test(req.headers.get("content-type") || "") || fail(415, "\u8BF7\u4F7F\u7528 JSON\u3002"), Number(req.headers.get("content-length")) > max && fail(413, "\u63D0\u4EA4\u5185\u5BB9\u592A\u5927\u3002");
@@ -1389,9 +1406,53 @@ async function adminSettings(request, env, url, settings) {
   let bumpOIDC = changed.some((k) => oidcKeys.includes(k));
   return !adminVerifier.test(env.ADMIN_VERIFIER ?? "") && changed.some((k) => oidcKeys.includes(k) && k !== "OIDC_LABEL") && fail(422, "\u4FEE\u6539\u5355\u70B9\u767B\u5F55\u524D\uFF0C\u8BF7\u5148\u5728 Worker \u4E2D\u8BBE\u7F6E ADMIN_VERIFIER\uFF0C\u4FDD\u7559\u7BA1\u7406\u5BC6\u7801\u4F5C\u4E3A\u6062\u590D\u5165\u53E3\u3002"), (await saveSettings(env.DB, settings, next, bumpOIDC)).meta.changes || fail(409, "\u8BBE\u7F6E\u5DF2\u88AB\u5176\u4ED6\u7A97\u53E3\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u540E\u518D\u8BD5\u3002"), json({ saved: !0, reverify: bumpOIDC });
 }
+async function groupAccess(request, env, url) {
+  await loginRequired(request, env);
+  let config = oidcSettings(env, url.origin, env[oidcGeneration]);
+  if (!config) return request.method === "GET" ? json({ available: !1, groups: [], grants: [] }) : fail(409, "\u8BF7\u5148\u5728\u5F53\u524D\u7F51\u5740\u914D\u7F6E\u6709\u6548\u7684 SSO\u3002");
+  let provider = await providerKey(config);
+  if (request.method === "GET") {
+    let [{ results: groups2 }, { results: grants }] = await env.DB.batch([
+      env.DB.prepare("SELECT DISTINCT group_name AS name FROM bookmarks ORDER BY name"),
+      env.DB.prepare("SELECT group_name AS name, kind, value FROM group_grants WHERE provider=? ORDER BY name,kind,value").bind(provider)
+    ]);
+    return json({ available: !0, groups: groups2.map((g) => g.name), grants });
+  }
+  let input = await readJSON(request, 6e4), name = field(input.name, "\u5206\u7EC4", 40, !0), subs = claimsList(input.subs, 50), groups = claimsList(input.groups, 50);
+  (!subs || !groups) && fail(422, "\u6BCF\u7C7B\u6700\u591A 50 \u9879\uFF0C\u8BF7\u586B\u5199\u6709\u6548\u7684 sub \u6216\u7FA4\u7EC4\u540D\u79F0\u3002");
+  let payload = JSON.stringify([...subs.map((v) => ["sub", v]), ...groups.map((v) => ["group", v])]);
+  return await env.DB.batch([
+    env.DB.prepare("DELETE FROM group_grants WHERE provider=? AND group_name=?").bind(provider, name),
+    env.DB.prepare(`INSERT INTO group_grants(provider,group_name,kind,value)
+      SELECT ?,?,json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?) WHERE EXISTS(SELECT 1 FROM bookmarks WHERE group_name=?)`).bind(provider, name, payload, name)
+  ]), json({ saved: !0 });
+}
+async function readLater(request, env, path) {
+  if (await loginRequired(request, env), path === "/api/read-later" && request.method === "GET") {
+    let { results } = await env.DB.prepare("SELECT id,url,title,created_at FROM read_later ORDER BY created_at DESC,rowid DESC LIMIT 200").all();
+    return json({ items: results });
+  }
+  if (path === "/api/read-later" && request.method === "POST") {
+    let input = await readJSON(request), url = parseURL(input.url), title = field(input.title || "", "\u540D\u79F0", 90) || new URL(url).hostname, existing = await env.DB.prepare("SELECT id FROM read_later WHERE url=?").bind(url).first();
+    if (existing) return json({ id: existing.id, already: !0 });
+    let id2 = crypto.randomUUID();
+    if (!(await env.DB.prepare("INSERT INTO read_later (id,url,title,created_at) SELECT ?,?,?,? WHERE (SELECT count(*) FROM read_later)<200 ON CONFLICT(url) DO NOTHING").bind(id2, url, title, epoch2()).run()).meta.changes) {
+      let raced = await env.DB.prepare("SELECT id FROM read_later WHERE url=?").bind(url).first();
+      if (raced) return json({ id: raced.id, already: !0 });
+      fail(409, "\u7A0D\u540E\u8BFB\u6700\u591A\u4FDD\u7559 200 \u6761\uFF0C\u8BF7\u5148\u5220\u9664\u5DF2\u8BFB\u94FE\u63A5\u3002");
+    }
+    return json({ id: id2 }, 201);
+  }
+  let id = path.slice(16);
+  if (request.method === "DELETE" && uuid.test(id) && (await env.DB.prepare("DELETE FROM read_later WHERE id=?").bind(id).run()).meta.changes)
+    return json({ id });
+  fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u7A0D\u540E\u8BFB\u94FE\u63A5\u3002");
+}
 async function api(request, env, url, settings) {
   let { method } = request, path = url.pathname;
-  if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path === "/api/admin/settings" && ["GET", "PUT"].includes(method)) return adminSettings(request, env, url, settings);
+  if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path === "/api/admin/group-access" && ["GET", "PUT"].includes(method)) return groupAccess(request, env, url);
+  if (path === "/api/read-later" || path.startsWith("/api/read-later/")) return readLater(request, env, path);
+  if (path === "/api/admin/settings" && ["GET", "PUT"].includes(method)) return adminSettings(request, env, url, settings);
   if (path === "/api/login" && method === "POST") {
     let options = await loginOptions(env, url);
     if (!options.password && !options.passwordURL && fail(options.sso ? 403 : 503, options.sso ? "\u5F53\u524D\u6CA1\u6709\u542F\u7528\u8FD9\u4E2A\u5BC6\u7801\u767B\u5F55\u5165\u53E3\u3002" : "\u767B\u5F55\u8FD8\u672A\u914D\u7F6E\u3002"), !await allowLoginAttempt(request, env, "password")) return json({ error: "\u5C1D\u8BD5\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002" }, 429, { "Retry-After": "60" });
@@ -1405,8 +1466,10 @@ async function api(request, env, url, settings) {
     return digest2 && await env.DB.prepare("DELETE FROM sessions WHERE digest = ?").bind(digest2).run(), json({ authenticated: !1 }, 200, { "Set-Cookie": cookie("", 0) });
   }
   if (path === "/api/bookmarks" && method === "GET") {
-    let options = await loginOptions(env, url), owner = await authenticated(request, env, options), columns = owner ? `${baseColumns},private_note,alternate_json` : baseColumns, staticFilter = owner ? "" : "WHERE visibility = 'public'", { results } = await env.DB.prepare(`SELECT ${columns} FROM bookmarks ${staticFilter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`).all(), bookmarks = results.map((row) => represent(row, owner)), headers = !owner && (request.headers.get("Cookie") || "").includes(`${SESSION}=`) ? { "Set-Cookie": cookie("", 0) } : {};
-    return json({ authenticated: owner, bookmarks, ssoAvailable: !!options.sso, ssoLabel: options.label, passwordEnabled: options.password }, 200, headers);
+    let options = await loginOptions(env, url), owner = await authenticated(request, env, options), columns = owner ? `${baseColumns},private_note,alternate_json` : baseColumns, viewer = owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
+    viewer && (statement = statement.bind(await providerKey(options.sso), viewer.viewer_sub, viewer.viewer_groups));
+    let { results } = await statement.all(), bookmarks = results.map((row) => represent(row, owner)), headers = !owner && !viewer && (request.headers.get("Cookie") || "").includes(`${SESSION}=`) ? { "Set-Cookie": cookie("", 0) } : {};
+    return json({ authenticated: owner, ...viewer ? { viewer: !0 } : {}, bookmarks, ssoAvailable: !!options.sso, ssoLabel: options.label, passwordEnabled: options.password }, 200, headers);
   }
   if (path === "/api/order" && method === "POST") return move(request, env);
   if (["/api/import/preview", "/api/import/commit"].includes(path) && method === "POST") return importAction(request, env, path);
@@ -1443,7 +1506,7 @@ var worker_default = {
       let url = new URL(request.url), oidcRoute = ["/auth/oidc/start", "/auth/oidc/callback"].includes(url.pathname), apiRoute = url.pathname === "/api" || url.pathname.startsWith("/api/");
       if (oidcRoute || apiRoute || url.pathname === "/" && request.method === "GET" && url.search) {
         let settings = await readSettings(env.DB);
-        if (env = effectiveEnv(env, settings), env[oidcGeneration] = settings.generation, oidcRoute) return await handleOIDC(request, env, { security, generation: settings.generation, createSession: (config) => createSession(env, url, config) });
+        if (env = effectiveEnv(env, settings), env[oidcGeneration] = settings.generation, oidcRoute) return await handleOIDC(request, env, { security, generation: settings.generation, createSession: (config, identity) => createSession(env, url, config, identity) });
         if (apiRoute) return await api(request, env, url, settings);
       }
       let param = passwordURLParam(env), credentialLanding = request.method === "GET" && url.pathname === "/" && url.searchParams.has(param);
@@ -1482,7 +1545,7 @@ export function chooseAddress(item,selection,hostname){
   }
   return options.find(a=>a.mode===selection)?.url||item.url;
 }
-`, "text/javascript; charset=utf-8", '"f4824e83896fcbb0b1fe5cc61661eab9d2a1281f2432402443893c4593af6a62"', !1], "/app.js": [`import {parseBrowserBookmarks} from './browser-bookmarks.js';
+`, "text/javascript; charset=utf-8", '"f4824e83896fcbb0b1fe5cc61661eab9d2a1281f2432402443893c4593af6a62"', !1], "/app.js": [`import {parseBrowserBookmarks,decodeBookmarkFile} from './browser-bookmarks.js';
 import {chooseAddress} from './address-choice.js';
 const landing=new URL(location.href);
 const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
@@ -1515,6 +1578,7 @@ placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
+const groupAccessDialog=$('#group-access-dialog'),groupAccessForm=$('#group-access-form');
 const runtimeDialog=$('#runtime-dialog'),runtimeForm=$('#runtime-form'),runtimeFields=$('#runtime-fields');
 const networkNames={home:'\u5BB6\u4E2D / \u5185\u7F51',vpn:'VPN',other:'\u5176\u4ED6'};
 let network='auto', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
@@ -1551,7 +1615,7 @@ $('#search-icon').replaceChildren(icon('search',17));
 const el=(tag,cls,text)=>{const n=document.createElement(tag); if(cls)n.className=cls; if(text!==undefined)n.textContent=text; return n;};
 const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
-const state={items:[],auth:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO \u767B\u5F55',passwordEnabled:false};
+const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO \u767B\u5F55',passwordEnabled:false};
 let editing=null, version=0;
 let broadcast;
 try { broadcast = new BroadcastChannel('waymark-auth'); } catch {}
@@ -1564,9 +1628,9 @@ async function api(path,opts={}) {
   return data;
 }
 function clearPrivate(){
-  version++; state.auth=false; state.items=state.items.filter(i=>i.visibility==='public');
+  version++; state.auth=false;state.viewer=false;clearInbox(); state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
-  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog])if(d.open)d.close();
+  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog])if(d.open)d.close();
   editForm.reset(); editing=null; moving=null; orderMode=false; network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
 async function load(){
@@ -1574,8 +1638,8 @@ async function load(){
   try{
     const data=await api('bookmarks'+location.search);
     if(id!==version)return;
-    if(state.auth&&!data.authenticated) clearPrivate();
-    state.items=data.bookmarks;state.auth=data.authenticated;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO \u767B\u5F55';state.passwordEnabled=data.passwordEnabled===true;
+    if(state.auth&&!data.authenticated||state.viewer&&!data.viewer) clearPrivate();
+    state.items=data.bookmarks;state.auth=data.authenticated;state.viewer=data.viewer===true;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO \u767B\u5F55';state.passwordEnabled=data.passwordEnabled===true;
   } catch { if(id!==version)return; clearPrivate(); state.error='\u4E66\u7B7E\u6682\u65F6\u65E0\u6CD5\u52A0\u8F7D\u3002'; }
   state.loaded=true; render();
 }
@@ -1620,15 +1684,18 @@ function card(item){
 }
 const countGroups=items=>{const map=new Map();for(const item of items)map.set(item.group,(map.get(item.group)||0)+1);return map;};
 function render(){
-  $('#sso-entry').hidden=!state.sso;$('#sso-entry').textContent=state.ssoLabel;$('#sso-hint').hidden=!(state.sso&&state.passwordEnabled);$('#password-field').hidden=!state.passwordEnabled;$('#password-submit').hidden=!state.passwordEnabled;loginForm.elements.password.disabled=!state.passwordEnabled;loginToggle.hidden=!(state.auth||state.passwordEnabled||state.sso);
-  loginToggle.textContent=state.auth?'\u9000\u51FA\u767B\u5F55':'\u767B\u5F55'; add.hidden=!state.auth;$('#tools-toggle').hidden=!state.auth;$('#order-tip').hidden=!orderMode;list.classList.toggle('ordering',orderMode);search.disabled=orderMode;
-  $('#access-label').textContent=state.auth?'\u5DF2\u767B\u5F55 \xB7 \u7BA1\u7406\u6A21\u5F0F':'\u516C\u5F00\u5BFC\u822A';
+  $('#sso-entry').hidden=!state.sso;$('#sso-entry').textContent=state.ssoLabel;$('#sso-hint').hidden=!(state.sso&&state.passwordEnabled);$('#password-field').hidden=!state.passwordEnabled;$('#password-submit').hidden=!state.passwordEnabled;loginForm.elements.password.disabled=!state.passwordEnabled;loginToggle.hidden=!(state.auth||state.viewer||state.passwordEnabled||state.sso);
+  loginToggle.textContent=(state.auth||state.viewer)?'\u9000\u51FA\u767B\u5F55':'\u767B\u5F55'; add.hidden=!state.auth;$('#tools-toggle').hidden=!state.auth;$('#order-tip').hidden=!orderMode;list.classList.toggle('ordering',orderMode);search.disabled=orderMode;
+  $('#access-label').textContent=state.auth?'\u5DF2\u767B\u5F55 \xB7 \u7BA1\u7406\u6A21\u5F0F':state.viewer?'\u5DF2\u767B\u5F55 \xB7 \u5206\u7EC4\u8BBF\u95EE':'\u516C\u5F00\u5BFC\u822A';
   const scope = state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
   const groupMap=countGroups(scope); const names=[...groupMap.keys()].sort(collator.compare);
   if(state.group!==null && !groupMap.has(state.group))state.group=null;
   const choices=[['all','\u5168\u90E8\u4E66\u7B7E','grid',state.items.length],['public','\u516C\u5F00\u4E66\u7B7E','globe',state.items.filter(v=>v.visibility==='public').length]];
-  if(state.auth)choices.push(['private','\u79C1\u5BC6\u4E66\u7B7E','lock',state.items.filter(v=>v.visibility==='private').length]);
-  views.replaceChildren(...choices.map(([key,name,ic,num])=>button('navitem',name,state.view===key&&state.group===null,()=>{state.view=key;state.group=null;state.tag=null;render();},ic,num)));
+  if(state.auth||state.viewer)choices.push(['private','\u79C1\u5BC6\u4E66\u7B7E','lock',state.items.filter(v=>v.visibility==='private').length]);
+  const inInbox=state.auth&&state.view==='inbox';
+  $('#inbox').hidden=!inInbox;$('#catalog').hidden=inInbox;
+  views.replaceChildren(...choices.map(([key,name,ic,num])=>button('navitem',name,state.view===key&&state.group===null,()=>{state.view=key;state.group=null;state.tag=null;render();},ic,num)),...(state.auth?[button('navitem','\u7A0D\u540E\u8BFB',inInbox,()=>{state.view='inbox';state.group=null;state.tag=null;render();loadInbox();},'folder')]:[]));
+  if(inInbox){groups.replaceChildren(...[...countGroups(state.items)].sort((a,b)=>collator.compare(a[0],b[0])).map(([name,n])=>button('navitem',name,false,()=>{state.view='all';state.group=name;state.tag=null;render();},'folder',n)));return;}
   groups.replaceChildren(...names.map(n=>button('navitem',n,state.group===n,()=>{state.group=state.group===n?null:n;state.tag=null;render();},'folder',groupMap.get(n))));
   const byGroup=state.group===null?scope:scope.filter(i=>i.group===state.group);
   const tagMap=new Map();for(const i of byGroup) for(const t of i.tags)if(!tagMap.has(fold(t)))tagMap.set(fold(t),t);
@@ -1720,14 +1787,14 @@ document.addEventListener('click',e=>{const b=e.target.closest('button:not(.tag)
 let toastTimer;
 function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;t.textContent='';},3000);}
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
-for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
+for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog,groupAccessDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
 editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());
 toolsDialog.addEventListener('close',()=>{resetImport(true);resetBrowserImport(true);});
 moveDialog.addEventListener('close',()=>{moving=null;moveForm.reset();});
 loginToggle.addEventListener('click',async()=>{
-  if(!state.auth){error(loginForm);loginDialog.showModal();(state.sso?$('#sso-entry'):loginForm.elements.password).focus();return;}
+  if(!state.auth&&!state.viewer){error(loginForm);loginDialog.showModal();(state.sso?$('#sso-entry'):loginForm.elements.password).focus();return;}
   loginToggle.disabled=true;
   try{await api('logout',{method:'POST'});clearPrivate();broadcast?.postMessage('changed');await load();say(state.sso?'\u5DF2\u9000\u51FA\u8DEF\u6807\u3002\u5355\u70B9\u767B\u5F55\u670D\u52A1\u7684\u4F1A\u8BDD\u672A\u9000\u51FA\u3002':'\u5DF2\u9000\u51FA\u767B\u5F55\u3002');}catch(e){say(e.message);}finally{loginToggle.disabled=false;}
 });
@@ -1736,7 +1803,7 @@ loginForm.addEventListener('submit',async e=>{
   try{await api('login'+location.search,{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('\u5DF2\u767B\u5F55\u3002');}
   catch(e){error(loginForm,e.message);loginForm.elements.password.select();}finally{submit.disabled=false;}
 });
-function visibilityHint(){const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'\u6240\u6709\u8BBF\u5BA2\u90FD\u80FD\u770B\u5230\u8FD9\u6761\u4E66\u7B7E\u3002':'\u53EA\u6709\u767B\u5F55\u540E\u624D\u80FD\u770B\u5230\u8FD9\u6761\u4E66\u7B7E\u3002';}
+function visibilityHint(){const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'\u6240\u6709\u8BBF\u5BA2\u90FD\u80FD\u770B\u5230\u8FD9\u6761\u4E66\u7B7E\u3002':'\u4EC5\u7BA1\u7406\u8005\u53CA\u83B7\u8BE5\u5206\u7EC4\u6388\u6743\u7684\u7528\u6237\u53EF\u89C1\u3002';}
 function openEditor(item){
   if(!state.auth)return;
   editing=item??null;error(editForm);editForm.reset();
@@ -1931,7 +1998,7 @@ $('#browser-preview').addEventListener('click',async e=>{
   if(file.size>1400000){error(toolsDialog,'\u6587\u4EF6\u8FC7\u5927\uFF08\u6700\u591A 1.4 MB\uFF09\u3002');return;}
   const version=browserPreviewVersion;e.target.disabled=true;
   try{
-    const {data,skipped}=parseBrowserBookmarks(await file.text(),{group,visibility});
+    const {data,skipped}=parseBrowserBookmarks(decodeBookmarkFile(await file.arrayBuffer()),{group,visibility});
     const form={data,preservePublic:visibility==='public'};
     const result=await api('import/preview',{method:'POST',body:form});
     if(!toolsDialog.open||version!==browserPreviewVersion)return;
@@ -1950,11 +2017,68 @@ browserCommit.addEventListener('click',async()=>{
   try{const {added}=await api('import/commit',{method:'POST',body:plan});resetBrowserImport(true);await load();say(\`\u5DF2\u5BFC\u5165 \${added} \u6761\u4E66\u7B7E\u3002\`);}
   catch(err){resetBrowserImport();error(toolsDialog,err.message);}finally{browserCommit.disabled=false;}
 });
+const inboxForm=$('#inbox-form'),inboxItems=$('#inbox-items');let inboxVersion=0;
+function clearInbox(){inboxVersion++;inboxForm.reset();error(inboxForm);inboxItems.replaceChildren();}
+async function loadInbox(){
+  const stamp=++inboxVersion;
+  try{
+    const {items}=await api('read-later');
+    if(!state.auth||stamp!==inboxVersion)return;
+    inboxItems.replaceChildren(...(items.length?items.map(item=>{
+      const row=el('div','inbox-row'),label=el('div','inbox-link'),a=el('a','',item.title),done=el('button','button quiet','\u5DF2\u8BFB\u5220\u9664');
+      a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';label.append(a,el('div','domain',new URL(item.url).hostname));
+      done.type='button';done.setAttribute('aria-label',\`\u5DF2\u8BFB\u5220\u9664 \${item.title}\`);
+      done.addEventListener('click',async()=>{done.disabled=true;try{await api(\`read-later/\${item.id}\`,{method:'DELETE'});row.remove();if(!inboxItems.children.length)await loadInbox();say('\u5DF2\u4ECE\u7A0D\u540E\u8BFB\u79FB\u9664\u3002');}catch(err){error(inboxForm,err.message);done.disabled=false;}});
+      row.append(label,done);return row;
+    }):[el('p','empty','\u6682\u65F6\u6CA1\u6709\u7A0D\u540E\u8BFB\u94FE\u63A5\u3002')]));
+  }catch(err){if(stamp===inboxVersion)error(inboxForm,err.message);}
+}
+inboxForm.addEventListener('submit',async event=>{
+  event.preventDefault();if(!state.auth)return;
+  const submit=inboxForm.querySelector('[type=submit]');submit.disabled=true;error(inboxForm);
+  const url=inboxForm.elements.url.value;
+  try{const result=await api('read-later',{method:'POST',body:{url}});inboxForm.reset();if(state.auth)await loadInbox();say(result.already?'\u8FD9\u6761\u94FE\u63A5\u5DF2\u5728\u7A0D\u540E\u8BFB\u3002':'\u5DF2\u52A0\u5165\u7A0D\u540E\u8BFB\u3002');}
+  catch(err){if(state.auth)error(inboxForm,err.message);}finally{submit.disabled=false;}
+});
+const accessFields=groupAccessForm.querySelector('fieldset');
+let accessVersion=0,accessData=[];
+function showGrants(){
+  const {target,subs,groups}=groupAccessForm.elements,name=target.value;
+  const matches=accessData.filter(g=>g.name===name);
+  subs.value=matches.filter(g=>g.kind==='sub').map(g=>g.value).join('\\n');
+  groups.value=matches.filter(g=>g.kind==='group').map(g=>g.value).join('\\n');
+}
+groupAccessForm.elements.target.addEventListener('change',showGrants);
+groupAccessDialog.addEventListener('close',()=>{accessVersion++;accessData=[];groupAccessForm.reset();groupAccessForm.elements.target.replaceChildren();});
+$('#group-access-open').addEventListener('click',async()=>{
+  toolsDialog.close();error(groupAccessForm);accessFields.disabled=true;groupAccessDialog.showModal();const stamp=++accessVersion;
+  try{
+    const data=await api('admin/group-access');
+    if(stamp!==accessVersion||!groupAccessDialog.open)return;
+    if(!data.available){error(groupAccessForm,'\u8BF7\u5148\u5728\u5F53\u524D\u7F51\u5740\u914D\u7F6E\u6709\u6548\u7684 SSO\u3002');return;}
+    accessData=data.grants;
+    const names=[...new Set([...data.groups,...data.grants.map(g=>g.name)])].sort(collator.compare);
+    if(!names.length){error(groupAccessForm,'\u8BF7\u5148\u6DFB\u52A0\u4E00\u4E2A\u4E66\u7B7E\u5206\u7EC4\u3002');return;}
+    groupAccessForm.elements.target.replaceChildren(...names.map(name=>el('option','',name)));
+    if(names.includes(state.group))groupAccessForm.elements.target.value=state.group;
+    showGrants();accessFields.disabled=false;
+  }catch(err){if(stamp===accessVersion)error(groupAccessForm,err.message);}
+});
+groupAccessForm.addEventListener('submit',async e=>{
+  e.preventDefault();if(accessFields.disabled||!state.auth)return;
+  const {target,subs,groups}=groupAccessForm.elements;
+  const split=text=>[...new Set(text.split(/\\r?\\n/u).map(s=>s.trim()).filter(Boolean))];
+  const body={name:target.value,subs:split(subs.value),groups:split(groups.value)};
+  if((body.subs.length||body.groups.length)&&!confirm(\`\u5141\u8BB8\u6307\u5B9A\u7684\u8D26\u53F7\u6216\u7FA4\u7EC4\u67E5\u770B\u300C\${body.name}\u300D\u4E2D\u7684\u79C1\u5BC6\u4E66\u7B7E\u3002\u4FDD\u5B58\uFF1F\`))return;
+  accessFields.disabled=true;error(groupAccessForm);const stamp=accessVersion;
+  try{await api('admin/group-access',{method:'PUT',body});if(stamp===accessVersion)groupAccessDialog.close();say('\u5DF2\u4FDD\u5B58\u5206\u7EC4\u6743\u9650\u3002');}
+  catch(err){if(stamp===accessVersion){error(groupAccessForm,err.message);accessFields.disabled=false;}}
+});
 if(broadcast)broadcast.onmessage=()=>{clearPrivate();load();};
-window.addEventListener('pagehide',()=>{if(state.auth)clearPrivate();});
+window.addEventListener('pagehide',()=>{if(state.auth||state.viewer)clearPrivate();});
 window.addEventListener('pageshow',e=>{if(e.persisted)load();});
 async function start(){
-  if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('\u5355\u70B9\u767B\u5F55\u672A\u5B8C\u6210\u3002\u8BF7\u786E\u8BA4\u4F7F\u7528\u8DEF\u6807\u7BA1\u7406\u5458\u7684\u8D26\u53F7\uFF0C\u518D\u91CD\u8BD5\u3002');}
+  if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('\u5355\u70B9\u767B\u5F55\u672A\u5B8C\u6210\u3002\u8BF7\u786E\u8BA4\u8D26\u53F7\u6709\u8DEF\u6807\u6216\u5206\u7EC4\u6743\u9650\uFF0C\u518D\u91CD\u8BD5\u3002');}
   if(urlPassword!==undefined){
     try{
       const login=api('login',{method:'POST',body:{password:urlPassword,fromURL:true}});
@@ -1966,16 +2090,27 @@ async function start(){
   await load();
 }
 start();
-`, "text/javascript; charset=utf-8", '"a154a83c6bef4dcdcf2bf9941a647751e71b0646cbd7e9f06415564845807ae1"', !1], "/browser-bookmarks.js": [`// The template is inert: never attach untrusted nodes to the live page.
+`, "text/javascript; charset=utf-8", '"856d79ed87506c42b79e1b7995c370b39f179947becacfb4cae1bb8dfc77aa2f"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+  const bytes=new Uint8Array(buffer);
+  const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
+  const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
+  const declared=header.match(/<meta\\b[^>]*?charset\\s*=\\s*["']?([a-z\\d_-]+)/i)?.[1];
+  const aliases={gb2312:'gbk',gb_2312:'gbk',cp936:'gbk',big5:'big5','x-sjis':'shift_jis',unicode:'utf-16le'};
+  const label=declared?.toLowerCase();
+  try{return new TextDecoder(bom||aliases[label]||label||'utf-8',{fatal:true}).decode(bytes);}
+  catch{throw new Error('\u65E0\u6CD5\u8BFB\u53D6\u6587\u4EF6\u7F16\u7801\uFF0C\u8BF7\u4ECE\u6D4F\u89C8\u5668\u91CD\u65B0\u5BFC\u51FA\u4E66\u7B7E HTML\uFF0C\u6216\u5C06\u6587\u4EF6\u53E6\u5B58\u4E3A UTF-8\u3002');}
+}
+// The template is inert: never attach untrusted nodes to the live page.
 export function parseBrowserBookmarks(source,{group,visibility},doc=document){
   const template=doc.createElement('template');
   template.innerHTML=source;
-  const anchors=template.content.querySelectorAll('a[href]');
-  if(!anchors.length)throw new Error('\u672A\u627E\u5230\u4E66\u7B7E\uFF0C\u8BF7\u9009\u62E9 Chrome \u6216 Edge \u5BFC\u51FA\u7684\u4E66\u7B7E HTML\u3002');
+  const anchors=template.content.querySelectorAll('a[href],a[feedurl],hr');
+  if(!anchors.length)throw new Error('\u672A\u627E\u5230\u4E66\u7B7E\uFF0C\u8BF7\u9009\u62E9 \u6D4F\u89C8\u5668\u5BFC\u51FA\u7684\u4E66\u7B7E HTML\u3002');
   if(anchors.length>1000)throw new Error('\u6BCF\u6B21\u6700\u591A\u5BFC\u5165 1000 \u6761\u4E66\u7B7E\u3002');
   const bookmarks=[];let skipped=0;
   for(const a of anchors){
-    const raw=a.getAttribute('href').trim();
+    if(a.localName==='hr'||a.hasAttribute('feedurl')){skipped++;continue;}
+    const raw=a.getAttribute('href')?.trim()??'';
     let target;
     try{target=new URL(raw);}catch{skipped++;continue;}
     if(!/^https?:\\/\\//i.test(raw)||target.username||target.password||target.href.length>2000){skipped++;continue;}
@@ -1985,7 +2120,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
   }
   return {data:{format:'waymark-bookmarks',version:1,bookmarks},skipped};
 }
-`, "text/javascript; charset=utf-8", '"753259c1d71fee0929603e15374a85bc7d7cfb21027f48b1612668f6b4848c59"', !1], "/github-mark.svg": ['<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>', "image/svg+xml; charset=utf-8", '"7421820090b50ac79d7c2bf7c951a433d7098a8a9c474809207bdd45f62d9d46"', !1], "/icon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#294f3d"/><path fill="#ddec9e" d="m20 6 3.65 10.35L34 20l-10.35 3.65L20 34l-3.65-10.35L6 20l10.35-3.65z"/><circle cx="20" cy="20" r="2" fill="#294f3d"/></svg>
+`, "text/javascript; charset=utf-8", '"750754f9da5e4f90035cc4df7466747f7fd04d5d387c2d31b7686e34615b229f"', !1], "/github-mark.svg": ['<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>', "image/svg+xml; charset=utf-8", '"7421820090b50ac79d7c2bf7c951a433d7098a8a9c474809207bdd45f62d9d46"', !1], "/icon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#294f3d"/><path fill="#ddec9e" d="m20 6 3.65 10.35L34 20l-10.35 3.65L20 34l-3.65-10.35L6 20l10.35-3.65z"/><circle cx="20" cy="20" r="2" fill="#294f3d"/></svg>
 `, "image/svg+xml; charset=utf-8", '"e787a4f2e449d19594abf90c671bb724bf3db137a66fc0317d8066065579bc67"', !1], "/index.html": [`<!doctype html>
 <html lang="zh-CN" data-theme-pack="forest" data-theme="auto">
 <head>
@@ -2032,7 +2167,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
       <p>\u628A\u559C\u6B22\u7684\u94FE\u63A5\u653E\u5728\u4E00\u8D77\u3002\u9700\u8981\u65F6\uFF0C\u641C\u4E00\u4E0B\u5C31\u80FD\u627E\u5230\u3002</p>
       <label class="search" for="search"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="\u641C\u7D22\u7AD9\u540D\u3001\u7F51\u5740\u3001\u5206\u7EC4\u6216\u6807\u7B7E" autocomplete="off" enterkeyhint="search" aria-describedby="search-keys"><span id="search-keys" class="sr-only">\u8F93\u5165\u540E\u53EF\u7528\u65B9\u5411\u952E\u9009\u62E9\uFF0C\u56DE\u8F66\u6253\u5F00\uFF0CEsc \u6E05\u7A7A\u3002</span><kbd aria-hidden="true">/</kbd></label></div>
     </section>
-    <section class="catalog" aria-labelledby="results-title">
+    <section id="catalog" class="catalog" aria-labelledby="results-title">
       <div class="catalog-head"><div><div class="section-label">\u76EE\u5F55</div><h2 id="results-title">\u5168\u90E8\u4E66\u7B7E</h2></div><span id="results-count" aria-live="polite"></span></div>
       <div id="order-tip" class="order-tip" hidden>\u6392\u5E8F\u6A21\u5F0F\uFF1A\u62D6\u5230\u540C\u7C7B\u5361\u7247\u524D\uFF0C\u6216\u62D6\u5230\u5206\u7EC4\u6807\u9898\u672B\u5C3E\u3002\u4E5F\u53EF\u70B9\u300C\u79FB\u52A8\u300D\u3002<button type="button" id="order-done" class="button quiet">\u7ED3\u675F\u6392\u5E8F</button></div>
       <div id="tags" class="tags" aria-label="\u6309\u6807\u7B7E\u7B5B\u9009"></div>
@@ -2046,6 +2181,12 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
         </div></div>
       </template>
     </section>
+    <section id="inbox" class="catalog" aria-labelledby="inbox-title" hidden>
+      <div class="catalog-head"><div><div class="section-label">\u79C1\u5BC6\u6536\u4EF6\u7BB1</div><h2 id="inbox-title">\u7A0D\u540E\u8BFB</h2></div></div>
+      <form id="inbox-form" class="inbox-form"><input name="url" type="url" inputmode="url" required maxlength="2000" aria-label="\u7A0D\u540E\u8BFB\u7F51\u5740" placeholder="\u7C98\u8D34\u7F51\u5740\uFF0C\u4F8B\u5982 https://\u2026"><button type="submit" class="button primary">\u52A0\u5165\u7A0D\u540E\u8BFB</button><p class="error" role="alert" hidden></p></form>
+      <p class="hint">\u4E34\u65F6\u4FDD\u5B58\u7684\u94FE\u63A5\u4E0D\u4F1A\u51FA\u73B0\u5728\u4E66\u7B7E\u76EE\u5F55\u91CC\u3002\u770B\u5B8C\u70B9\u300C\u5DF2\u8BFB\u5220\u9664\u300D\u3002</p>
+      <div id="inbox-items" aria-live="polite"></div>
+    </section>
     <footer class="footer"><span>\u8DEF\u6807 \xB7 WAYMARK</span><button type="button" id="install-app" class="button quiet" hidden>\u6DFB\u52A0\u5230\u4E3B\u5C4F\u5E55</button><a class="footer-profile" href="https://github.com/donma033x" target="_blank" rel="noopener noreferrer" aria-label="GitHub \u4E3B\u9875" title="GitHub \u4E3B\u9875"><img src="/github-mark.svg" width="17" height="17" alt=""></a></footer>
   </main>
 </div>
@@ -2054,7 +2195,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 <dialog id="login-dialog" aria-labelledby="login-title">
   <form id="login-form" class="form">
     <header class="dialog-head"><div><div class="section-label">\u79C1\u5BC6\u7A7A\u95F4</div><h2 id="login-title">\u767B\u5F55\u8DEF\u6807</h2></div><button class="iconbutton close" type="button" aria-label="\u5173\u95ED">\xD7</button></header>
-    <p class="hint">\u767B\u5F55\u540E\u53EF\u4EE5\u67E5\u770B\u79C1\u5BC6\u4E66\u7B7E\uFF0C\u4E5F\u53EF\u4EE5\u7BA1\u7406\u76EE\u5F55\u3002</p><a id="sso-entry" class="button primary wide" href="/auth/oidc/start" hidden>SSO \u767B\u5F55</a><p id="sso-hint" class="hint" hidden>\u4E5F\u53EF\u4EE5\u7528\u8DEF\u6807\u5BC6\u7801\u767B\u5F55\u3002</p>
+    <p class="hint">\u7BA1\u7406\u8005\u53EF\u4EE5\u7F16\u8F91\u76EE\u5F55\u3002\u83B7\u6388\u6743\u7684 Casdoor \u7528\u6237\u53EF\u67E5\u770B\u76F8\u5E94\u7684\u5206\u7EC4\u3002</p><a id="sso-entry" class="button primary wide" href="/auth/oidc/start" hidden>SSO \u767B\u5F55</a><p id="sso-hint" class="hint" hidden>\u4E5F\u53EF\u4EE5\u7528\u8DEF\u6807\u5BC6\u7801\u767B\u5F55\u3002</p>
     <label id="password-field">\u7BA1\u7406\u5BC6\u7801<input name="password" type="password" required maxlength="300" autocomplete="current-password"></label>
     <p class="error" role="alert" hidden></p>
     <button id="password-submit" class="button primary wide" type="submit">\u767B\u5F55</button>
@@ -2082,13 +2223,22 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 <dialog id="tools-dialog" aria-labelledby="tools-title">
   <div class="form"><header class="dialog-head"><div><div class="section-label">\u4E66\u7B7E\u7BA1\u7406</div><h2 id="tools-title">\u7BA1\u7406\u76EE\u5F55</h2></div><button class="iconbutton close" type="button" aria-label="\u5173\u95ED">\xD7</button></header>
     <button id="runtime-settings-open" class="button quiet" type="button">\u767B\u5F55\u4E0E SSO \u8BBE\u7F6E</button>
+    <button id="group-access-open" class="button quiet" type="button">\u5206\u7EC4\u8BBF\u95EE\u6743\u9650</button>
     <button id="start-order" class="button quiet" type="button">\u5F00\u59CB\u6392\u5E8F</button>
     <div id="address-setting" class="tool-section"><h3>\u672C\u6B21\u8BBF\u95EE\u7684\u6253\u5F00\u65B9\u5F0F</h3><label>\u9ED8\u8BA4\u5730\u5740\u7C7B\u578B<select id="address-choice"><option value="auto">\u81EA\u52A8\u9009\u62E9</option><option value="primary">\u4E3B\u5730\u5740</option><option value="home">\u5BB6\u4E2D / \u5185\u7F51</option><option value="vpn">VPN</option><option value="other">\u5176\u4ED6</option></select></label><p class="hint">\u81EA\u52A8\u6309\u6253\u5F00\u8DEF\u6807\u65F6\u7684\u7F51\u5740\u5224\u65AD\u5BB6\u4E2D\u6216 VPN\uFF0C\u4E0D\u63A2\u6D4B\u7F51\u7EDC\u3002\u53EF\u4EE5\u5728\u6B64\u624B\u52A8\u8986\u76D6\uFF0C\u6216\u5728\u5361\u7247\u4E0A\u9009\u62E9\u5355\u4E2A\u5730\u5740\u3002\u6CA1\u6709\u5339\u914D\u7684\u5907\u7528\u7F51\u5740\u65F6\u4F7F\u7528\u4E3B\u5730\u5740\u3002</p></div>
     <div class="tool-section"><h3>\u5206\u4EAB\u548C\u5907\u4EFD</h3><p class="hint">\u516C\u5F00\u5206\u4EAB\u53EA\u542B\u516C\u5F00\u4E66\u7B7E\uFF0C\u4E0D\u542B\u79C1\u5BC6\u5907\u6CE8\u548C\u5907\u7528\u7F51\u5740\u3002</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">\u5BFC\u51FA\u516C\u5F00\u4E66\u7B7E</button><button id="export-owner" class="button quiet" type="button">\u4E0B\u8F7D\u5B8C\u6574\u5907\u4EFD</button></div></div>
     <div class="tool-section"><h3>\u5BFC\u5165\u8DEF\u6807 JSON</h3><label>\u9009\u62E9\u5907\u4EFD\u6587\u4EF6<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" class="motion-switch" role="switch" id="import-public">\u4FDD\u7559\u6587\u4EF6\u4E2D\u7684\u516C\u5F00\u6807\u8BB0</label><p class="hint">\u9ED8\u8BA4\u5BFC\u5165\u4E3A\u79C1\u5BC6\u3002\u91CD\u590D\u7F51\u5740\u4F1A\u8DF3\u8FC7\uFF0C\u4E0D\u8986\u76D6\u73B0\u6709\u4E66\u7B7E\u3002\u5148\u9884\u89C8\uFF0C\u518D\u5199\u5165\u3002</p><button type="button" class="button quiet" id="import-preview">\u9884\u89C8\u5BFC\u5165</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>\u786E\u8BA4\u5BFC\u5165</button></div>
-    <div class="tool-section"><h3>\u5BFC\u5165 Chrome / Edge \u4E66\u7B7E</h3><label>\u4E66\u7B7E HTML \u6587\u4EF6<input type="file" id="browser-file" accept=".html,.htm,text/html"></label><div class="field-row"><label>\u76EE\u6807\u5206\u7EC4<input id="browser-group" maxlength="40" list="group-options" placeholder="\u9009\u62E9\u6216\u65B0\u5EFA\u5206\u7EC4"></label><label>\u53EF\u89C1\u8303\u56F4<select id="browser-visibility"><option value="private">\u79C1\u5BC6</option><option value="public">\u516C\u5F00</option></select></label></div><p class="hint">\u6D4F\u89C8\u5668\u6587\u4EF6\u5939\u5C55\u5F00\u5230\u6240\u9009\u5206\u7EC4\u3002\u53EA\u5BFC\u5165 HTTP(S) \u94FE\u63A5\uFF0C\u91CD\u590D\u7F51\u5740\u4E0D\u8986\u76D6\u3002\u5148\u9884\u89C8\u518D\u786E\u8BA4\u3002</p><button type="button" id="browser-preview" class="button quiet">\u9884\u89C8\u6D4F\u89C8\u5668\u4E66\u7B7E</button><div id="browser-summary" hidden></div><button type="button" id="browser-commit" class="button primary" hidden>\u786E\u8BA4\u5BFC\u5165\u6D4F\u89C8\u5668\u4E66\u7B7E</button></div>
+    <div class="tool-section"><h3>\u5BFC\u5165\u6D4F\u89C8\u5668\u4E66\u7B7E</h3><label>\u4E66\u7B7E HTML \u6587\u4EF6\uFF08Chrome\u3001Edge\u3001Firefox\u3001Safari \u7B49\uFF09<input type="file" id="browser-file" accept=".html,.htm,text/html"></label><div class="field-row"><label>\u76EE\u6807\u5206\u7EC4<input id="browser-group" maxlength="40" list="group-options" placeholder="\u9009\u62E9\u6216\u65B0\u5EFA\u5206\u7EC4"></label><label>\u53EF\u89C1\u8303\u56F4<select id="browser-visibility"><option value="private">\u79C1\u5BC6</option><option value="public">\u516C\u5F00</option></select></label></div><p class="hint">\u6D4F\u89C8\u5668\u6587\u4EF6\u5939\u5C55\u5F00\u5230\u6240\u9009\u5206\u7EC4\u3002\u53EA\u5BFC\u5165 HTTP(S) \u94FE\u63A5\uFF0C\u91CD\u590D\u7F51\u5740\u4E0D\u8986\u76D6\u3002\u5148\u9884\u89C8\u518D\u786E\u8BA4\u3002</p><button type="button" id="browser-preview" class="button quiet">\u9884\u89C8\u6D4F\u89C8\u5668\u4E66\u7B7E</button><div id="browser-summary" hidden></div><button type="button" id="browser-commit" class="button primary" hidden>\u786E\u8BA4\u5BFC\u5165\u6D4F\u89C8\u5668\u4E66\u7B7E</button></div>
     <p class="error" role="alert" hidden></p>
   </div>
+</dialog>
+<dialog id="group-access-dialog" aria-labelledby="group-access-title">
+  <form id="group-access-form" class="form" autocomplete="off">
+    <header class="dialog-head"><h2 id="group-access-title">\u5206\u7EC4\u8BBF\u95EE\u6743\u9650</h2><button class="iconbutton close" type="button" aria-label="\u5173\u95ED">\xD7</button></header>
+    <p class="hint">\u6307\u5B9A\u7684 Casdoor \u7528\u6237\u6216\u7FA4\u7EC4\u901A\u8FC7 SSO \u767B\u5F55\u540E\uFF0C\u53EF\u4EE5\u67E5\u770B\u8FD9\u4E2A\u5206\u7EC4\u5185\u7684\u79C1\u5BC6\u4E66\u7B7E\u3002\u7BA1\u7406\u6743\u9650\u3001\u5907\u6CE8\u548C\u5907\u7528\u7F51\u5740\u4E0D\u4F1A\u5171\u4EAB\uFF1B\u516C\u5F00\u4E66\u7B7E\u4ECD\u5BF9\u6240\u6709\u8BBF\u5BA2\u53EF\u89C1\u3002</p>
+    <fieldset class="tool-section" disabled><label>\u4E66\u7B7E\u5206\u7EC4<select name="target" required></select></label><label>\u5141\u8BB8\u7684\u7528\u6237 sub\uFF08\u6BCF\u884C\u4E00\u4E2A\uFF09<textarea name="subs" rows="3" maxlength="12800" placeholder="Casdoor \u7528\u6237 ID\uFF0C\u4E0D\u662F\u7528\u6237\u540D"></textarea></label><label>\u5141\u8BB8\u7684 Casdoor \u7FA4\u7EC4\uFF08\u6BCF\u884C\u4E00\u4E2A\uFF09<textarea name="groups" rows="3" maxlength="12800" placeholder="\u4F8B\u5982\uFF1Abuilt-in/team"></textarea></label><button type="submit" class="button primary">\u4FDD\u5B58\u5206\u7EC4\u6743\u9650</button></fieldset>
+    <p class="error" role="alert" hidden></p>
+  </form>
 </dialog>
 <dialog id="runtime-dialog" aria-labelledby="runtime-title">
   <form class="form" id="runtime-form" autocomplete="off">
@@ -2122,7 +2272,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 </div></dialog>
 <noscript><p class="empty">\u6B64\u9875\u9762\u9700\u8981 JavaScript \u624D\u80FD\u663E\u793A\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"5a08808c0085caf1cd1cf60b1d9f2efb4bd6675119919be8915dbea9666203f4"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"f1cb97f8212f0b6c54b3200bc41fd6427d62c3f2e5852a0afc24cd8f182b3b2e"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;
@@ -2271,7 +2421,14 @@ window.addEventListener('pagehide',clear);
 .runtime-row [data-value]{grid-column:1/-1}
 @media(max-width:440px){.runtime-group{padding:9px}.runtime-row{gap:5px 8px}.runtime-row select{font-size:12px}}
 #runtime-form .dialog-actions{position:sticky;bottom:0;z-index:1;padding-block:8px;background:var(--paper);border-top:1px solid var(--line)}
-`, "text/css; charset=utf-8", '"121be992c378295c2aadc768b905dd4f2d097ada42769c9af5ea39313416f674"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+.inbox-form { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.65rem;align-items:center }
+.inbox-form .error { grid-column:1/-1 }
+.inbox-row { display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.8rem 0;border-bottom:1px solid var(--line) }
+.inbox-link { min-width:0;overflow-wrap:anywhere }
+.inbox-row button { flex-shrink:0 }
+#group-access-form fieldset { min-width:0 }
+.inbox-form input { width:100%;min-width:0;font:inherit;padding:.75rem;border:1px solid var(--line);border-radius:.6rem;background:var(--surface);color:inherit }
+`, "text/css; charset=utf-8", '"71313f4c69f25a6ae4f0fc9117eae70e6945f0fd1c844fc7cf09647ca5b2ed48"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>

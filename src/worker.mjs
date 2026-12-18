@@ -1,3 +1,4 @@
+import {claimsList,grantMatch} from './access.mjs';
 import {allowLoginAttempt} from './login-limit.mjs';
 import {handleOIDC,oidcSettings,oidcIdentityKey} from './oidc.mjs';
 import {readSettings,effectiveEnv,describeSettings,changeSettings,saveSettings,oidcKeys,modes,queryName} from './runtime-settings.mjs';
@@ -5,6 +6,9 @@ const oidcGeneration=Symbol('oidcGeneration');
 const encoder = new TextEncoder();
 const SESSION = '__Host-waymark';
 const MAX_AGE = 43200;
+const VIEWER_AGE = 1800;
+const providerKey=async config=>asHex(await sha(JSON.stringify([config.issuer,config.clientId])));
+const viewerDigest=async (config,host,token)=>asHex(await sha(`viewer:${oidcIdentityKey(config)}:${config.generation}:${host}:${token}`));
 const MAX_BOOKMARKS = 1000;
 // Keep a complete exported backup small enough to import again, even with JSON escaping.
 const MAX_CATALOG_BYTES = 450000;
@@ -63,17 +67,25 @@ async function loginOptions(env,url){
   return {sso,password,passwordSession,passwordURL,effectiveMode:effective,label:loginLabel(env)};
 }
 async function sessionDigest(request, env, options=null, optionsForRevocation=false) {
-  const match = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)__Host-waymark=(s\.)?([a-f\d]{64})(?:;|$)/);
+  const match = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)__Host-waymark=([sv]\.)?([a-f\d]{64})(?:;|$)/);
   if(!match)return null;
   const url=new URL(request.url);
   if(match[1]){
-    const config=options?options.sso:oidcSettings(env,url.origin);
-    return config?asHex(await sha(`oidc:${oidcIdentityKey(config)}:${url.host}:${match[2]}`)):null;
+    const config=options?options.sso:oidcSettings(env,url.origin,env[oidcGeneration]);
+    return !config?null:match[1]==='v.'?viewerDigest(config,url.host,match[2]):asHex(await sha(`oidc:${oidcIdentityKey(config)}:${url.host}:${match[2]}`));
   }
   if(!adminVerifier.test(env.ADMIN_VERIFIER ?? '')||(!optionsForRevocation&&!(options??await loginOptions(env,url)).passwordSession))return null;
   return asHex(await sha(`${env.ADMIN_VERIFIER}:${url.host}:${match[2]}`));
 }
-async function createSession(env,url,config=null){
+async function createSession(env,url,config=null,identity=null){
+  if(identity){
+    const token=randomHex(32);
+    const digest=await viewerDigest(config,url.host,token), stamp=epoch();
+    const groups=JSON.stringify(identity.groups);
+    const result=await env.DB.prepare(`INSERT INTO sessions (digest,expires_at,viewer_sub,viewer_groups)
+      SELECT ?,?,?,? WHERE (SELECT oidc_generation FROM runtime_settings WHERE id=1)=? AND EXISTS (SELECT 1 FROM group_grants WHERE ${grantMatch})`).bind(digest,stamp+VIEWER_AGE,identity.sub,groups,config.generation,await providerKey(config),identity.sub,groups).run();
+    return result.meta.changes?cookie(`v.${token}`,VIEWER_AGE):null;
+  }
   const token=randomHex(32), stamp=epoch();
   const digest=asHex(await sha(config?`oidc:${oidcIdentityKey(config)}:${url.host}:${token}`:`${env.ADMIN_VERIFIER}:${url.host}:${token}`));
   const statements=[env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(stamp)];
@@ -90,7 +102,12 @@ async function createSession(env,url,config=null){
 }
 async function authenticated(request, env,options=null) {
   const digest = await sessionDigest(request, env, options);
-  return !!digest && !!(await env.DB.prepare('SELECT 1 FROM sessions WHERE digest = ? AND expires_at > ?').bind(digest, epoch()).first());
+  return !!digest && !!(await env.DB.prepare('SELECT 1 FROM sessions WHERE digest = ? AND expires_at > ? AND viewer_sub IS NULL').bind(digest, epoch()).first());
+}
+async function viewerSession(request,env,options){
+  if(!options.sso||!/(?:^|;\s*)__Host-waymark=v\./.test(request.headers.get('Cookie')||''))return null;
+  const digest=await sessionDigest(request,env,options);
+  return digest&&env.DB.prepare('SELECT viewer_sub,viewer_groups FROM sessions WHERE digest=? AND expires_at>? AND viewer_sub IS NOT NULL').bind(digest,epoch()).first();
 }
 async function readJSON(req, max = 16000) {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type') || '')) fail(415,'请使用 JSON。');
@@ -235,10 +252,63 @@ async function adminSettings(request,env,url,settings){
   if(!result.meta.changes)fail(409,'设置已被其他窗口更新，请重新打开设置后再试。');
   return json({saved:true,reverify:bumpOIDC});
 }
+async function groupAccess(request,env,url){
+  await loginRequired(request,env);
+  const config=oidcSettings(env,url.origin,env[oidcGeneration]);
+  if(!config)return request.method==='GET'?json({available:false,groups:[],grants:[]}):fail(409,'请先在当前网址配置有效的 SSO。');
+  const provider=await providerKey(config);
+  if(request.method==='GET'){
+    const [{results:groups},{results:grants}]=await env.DB.batch([
+      env.DB.prepare('SELECT DISTINCT group_name AS name FROM bookmarks ORDER BY name'),
+      env.DB.prepare('SELECT group_name AS name, kind, value FROM group_grants WHERE provider=? ORDER BY name,kind,value').bind(provider)
+    ]);
+    return json({available:true,groups:groups.map(g=>g.name),grants});
+  }
+  const input=await readJSON(request,60000);
+  const name=field(input.name,'分组',40,true), subs=claimsList(input.subs,50), groups=claimsList(input.groups,50);
+  if(!subs||!groups)fail(422,'每类最多 50 项，请填写有效的 sub 或群组名称。');
+  const payload=JSON.stringify([...subs.map(v=>['sub',v]),...groups.map(v=>['group',v])]);
+  // The policy change is atomic. Empty input removes all grants for the group.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM group_grants WHERE provider=? AND group_name=?').bind(provider,name),
+    env.DB.prepare(`INSERT INTO group_grants(provider,group_name,kind,value)
+      SELECT ?,?,json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?) WHERE EXISTS(SELECT 1 FROM bookmarks WHERE group_name=?)`).bind(provider,name,payload,name)
+  ]);
+  return json({saved:true});
+}
+async function readLater(request,env,path){
+  await loginRequired(request,env);
+  if(path==='/api/read-later'&&request.method==='GET'){
+    const {results}=await env.DB.prepare('SELECT id,url,title,created_at FROM read_later ORDER BY created_at DESC,rowid DESC LIMIT 200').all();
+    return json({items:results});
+  }
+  if(path==='/api/read-later'&&request.method==='POST'){
+    const input=await readJSON(request);
+    const url=parseURL(input.url), title=field(input.title||'', '名称',90)||new URL(url).hostname;
+    const existing=await env.DB.prepare('SELECT id FROM read_later WHERE url=?').bind(url).first();
+    if(existing)return json({id:existing.id,already:true});
+    const id=crypto.randomUUID();
+    const result=await env.DB.prepare('INSERT INTO read_later (id,url,title,created_at) SELECT ?,?,?,? WHERE (SELECT count(*) FROM read_later)<200 ON CONFLICT(url) DO NOTHING').bind(id,url,title,epoch()).run();
+    if(!result.meta.changes){
+      const raced=await env.DB.prepare('SELECT id FROM read_later WHERE url=?').bind(url).first();
+      if(raced)return json({id:raced.id,already:true});
+      fail(409,'稍后读最多保留 200 条，请先删除已读链接。');
+    }
+    return json({id},201);
+  }
+  const id=path.slice('/api/read-later/'.length);
+  if(request.method==='DELETE'&&uuid.test(id)){
+    const result=await env.DB.prepare('DELETE FROM read_later WHERE id=?').bind(id).run();
+    if(result.meta.changes)return json({id});
+  }
+  fail(404,'没有找到这条稍后读链接。');
+}
 async function api(request, env, url, settings) {
   const {method} = request;
   const path = url.pathname;
   if (method !== 'GET' && method !== 'HEAD' && request.headers.get('Origin') !== url.origin) fail(403, '请求来源无效。');
+  if(path==='/api/admin/group-access'&&['GET','PUT'].includes(method))return groupAccess(request,env,url);
+  if(path==='/api/read-later'||path.startsWith('/api/read-later/'))return readLater(request,env,path);
   if(path==='/api/admin/settings'&&['GET','PUT'].includes(method))return adminSettings(request,env,url,settings);
   if (path === '/api/login' && method === 'POST') {
     const options=await loginOptions(env,url);
@@ -261,11 +331,14 @@ async function api(request, env, url, settings) {
     const options=await loginOptions(env,url);
     const owner = await authenticated(request, env, options);
     const columns = owner ? `${baseColumns},private_note,alternate_json` : baseColumns;
-    const staticFilter = owner ? '' : "WHERE visibility = 'public'";
-    const {results} = await env.DB.prepare(`SELECT ${columns} FROM bookmarks ${staticFilter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`).all();
-    const bookmarks = results.map(row=>represent(row,owner));
-    const headers = !owner && (request.headers.get('Cookie') || '').includes(`${SESSION}=`) ? {'Set-Cookie':cookie('',0)} : {};
-    return json({authenticated:owner,bookmarks,ssoAvailable:!!options.sso,ssoLabel:options.label,passwordEnabled:options.password},200,headers);
+    const viewer=owner?null:await viewerSession(request,env,options);
+    const filter=owner?'':`WHERE visibility='public'${viewer?` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})`:''}`;
+    let statement=env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
+    if(viewer)statement=statement.bind(await providerKey(options.sso),viewer.viewer_sub,viewer.viewer_groups);
+    const {results}=await statement.all();
+    const bookmarks=results.map(row=>represent(row,owner));
+    const headers=!owner&&!viewer&&(request.headers.get('Cookie')||'').includes(`${SESSION}=`)?{'Set-Cookie':cookie('',0)}:{};
+    return json({authenticated:owner,...(viewer?{viewer:true}:{}),bookmarks,ssoAvailable:!!options.sso,ssoLabel:options.label,passwordEnabled:options.password},200,headers);
   }
   if (path==='/api/order' && method==='POST')return move(request,env);
   if (['/api/import/preview','/api/import/commit'].includes(path) && method==='POST')return importAction(request,env,path);
@@ -311,7 +384,7 @@ export default {
         const settings=await readSettings(env.DB);
         env=effectiveEnv(env,settings);
         env[oidcGeneration]=settings.generation;
-        if(oidcRoute)return await handleOIDC(request,env,{security,generation:settings.generation,createSession:config=>createSession(env,url,config)});
+        if(oidcRoute)return await handleOIDC(request,env,{security,generation:settings.generation,createSession:(config,identity)=>createSession(env,url,config,identity)});
         if(apiRoute)return await api(request,env,url,settings);
       }
       const param=passwordURLParam(env);
