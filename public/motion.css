@@ -22,7 +22,7 @@ html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(
 .motion-switch:checked::before{transform:translateX(14px);background:var(--on-accent)}
 .form .motion-preference{min-height:32px;padding-inline:2px}
 .motion-theme :is(body,.topbar,.hero,.button,.iconbutton,.search,.card,dialog,.pack-tile,.mode-options,.marker){transition:background-color var(--motion-theme-speed) var(--motion-theme-ease),color var(--motion-theme-speed) var(--motion-theme-ease),border-color var(--motion-theme-speed) var(--motion-theme-ease),box-shadow var(--motion-theme-speed) var(--motion-theme-ease)}
-.motion-theme .hero-art{animation:waymark-art-in 330ms var(--motion-snap) both}
+
 @keyframes waymark-art-in{from{opacity:0;transform:translateY(4px)}to{transform:translateY(0)}}
 .skeletons{opacity:1;animation:waymark-placeholder-in 160ms ease-out 120ms both;pointer-events:none}
 @keyframes waymark-placeholder-in{from{opacity:0}to{opacity:1}}

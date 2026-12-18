@@ -423,7 +423,6 @@ motionSwitch.addEventListener('change',()=>{
 function paintAppearance(save=false){
   const root=document.documentElement;
   const entry=registry.apply(root.dataset.themePack,root.dataset.theme,save);
-  const artwork=$('.hero-art');if(artwork.getAttribute('src')!==entry.hero)artwork.src=entry.hero;
   theme.title=`外观设置 · ${entry.name} · ${modeNames[root.dataset.theme]}`;
   for(const radio of packOptions.querySelectorAll('input'))radio.checked=radio.value===entry.id;
   for(const radio of modeOptions.querySelectorAll('input'))radio.checked=radio.value===root.dataset.theme;

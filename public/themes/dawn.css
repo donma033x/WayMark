@@ -30,7 +30,7 @@ html[data-theme-pack="dawn"] .hero{min-height:275px;justify-content:center;text-
 html[data-theme-pack="dawn"] .hero-content{width:min(92%,700px);padding:31px 22px}
 html[data-theme-pack="dawn"] .hero h1{font-size:clamp(28px,4.1vw,58px);letter-spacing:-.065em;font-weight:850}
 html[data-theme-pack="dawn"] .hero .eyebrow{display:inline-flex;justify-content:center;background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:6px 10px;margin-bottom:14px}
-html[data-theme-pack="dawn"] .hero-art{inset:0;width:100%;max-width:none;height:100%;object-fit:cover;object-position:center center;opacity:.7}
+
 html[data-theme-pack="dawn"] .search{margin-inline:auto;text-align:left;border-radius:15px}
 html[data-theme-pack="dawn"] .card{background-image:linear-gradient(140deg,#ffffff09,transparent 65%)}
 html[data-theme-pack="dawn"] .card:hover{transform:translateY(-2px);border-color:var(--signal)}
@@ -40,6 +40,6 @@ html[data-theme-pack="dawn"] .card:active{transform:translateY(0)}
  html[data-theme-pack="dawn"] .hero h1{max-width:none;letter-spacing:-.055em;font-size:clamp(23px,6.5vw,34px)}
  html[data-theme-pack="dawn"] .hero-content{width:100%;padding:19px 11px}
  html[data-theme-pack="dawn"] .hero .eyebrow{margin-bottom:9px}
- html[data-theme-pack="dawn"] .hero-art{opacity:.48}
+
 }
 @media(prefers-reduced-motion:reduce){html[data-theme-pack="dawn"] .card:hover,html[data-theme-pack="dawn"] .card:active{transform:none}}

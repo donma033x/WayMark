@@ -1,8 +1,8 @@
 /* Add an original theme's stylesheet in index.html and register its id here. */
 (() => {
   const themes = [
-    {id:'forest',name:'松林',description:'原有的绿色指南针风格',hero:'/orbit.svg'},
-    {id:'dawn',name:'曙光',description:'黑白目录，带一点暖橙',hero:'/themes/dawn-horizon.svg'},
+    {id:'forest',name:'松林',description:'清爽的松林绿'},
+    {id:'dawn',name:'曙光',description:'黑白目录，带一点暖橙'},
   ];
   const modes = ['auto','light','dark'];
   const root = document.documentElement;

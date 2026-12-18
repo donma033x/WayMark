@@ -65,7 +65,7 @@
 主题用 CSS 变量换整站外观，不用另写一套页面。比如 `--bg` 是页面底色，`--text` 是正文，`--accent` 是强调色，`--card-surface` 是卡片底色，`--focus` 是键盘焦点颜色。
 
 1. 在 `public/themes/` 加一个 CSS 文件。参考 `forest.css`，把新颜色写在 `[data-theme-pack="slate"]` 下；深色再用 `[data-theme-pack="slate"][data-theme="dark"]` 覆盖。要让「跟随系统」也使用深色配色，在 `@media (prefers-color-scheme: dark)` 中给同一主题的 `[data-theme="auto"]` 写相同的覆盖。
-2. 在 `public/index.html` 加载样式，再在 `public/themes/registry.js` 的 `themes` 中加入 `{id:'slate', name:'石板', description:'灰蓝配色', hero:'/orbit.svg'}`。`id` 要和 CSS 里的名字一致；`hero` 指向 `public/` 下的图片。列表第一项是新访客的默认主题。
+2. 在 `public/index.html` 加载样式，再在 `public/themes/registry.js` 的 `themes` 中加入 `{id:'slate', name:'石板', description:'灰蓝配色'}`。`id` 要和 CSS 里的名字一致。列表第一项是新访客的默认主题。
 3. 从右上角切到新主题。检查浅色、深色、手机和桌面，以及卡片文字和焦点是否看得清。
 
 想找交互组件，可以先看 [DawnUI](https://dawnuix.vercel.app/components/)。「曙光」只参考了样式和交互，没有使用其源码或素材。直接使用 DawnUI 组件前请核对[非商业许可](https://github.com/csuyincs-creator/dawnui/blob/main/LICENSE.md)。

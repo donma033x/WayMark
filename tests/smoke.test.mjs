@@ -269,11 +269,12 @@ test('Theme packs: original default, Dawn switch, separate saved color mode, and
     if(width===1280){await dialog.getByRole('radio',{name:/松林/}).focus();await page.keyboard.press('ArrowRight');}else await dialog.getByText('曙光',{exact:true}).click();
     assert.equal(await html.getAttribute('data-theme-pack'),'dawn');
     await page.waitForFunction(()=>getComputedStyle(document.body).backgroundColor==='rgb(246, 246, 245)');
-    assert.ok(await page.locator('.hero-art').evaluate(img=>img.complete&&img.naturalWidth>0||!img.complete));
+    assert.equal(await page.locator('.hero img:visible').count(),1);
+    assert.equal(await page.locator('.hero h1').textContent(),'路标·在旷野中，安静守望');
     if(process.env.WAYMARK_SHOTS&&width===390)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-theme-switcher-390.png'),animations:'disabled'});
     await dialog.getByRole('button',{name:'关闭'}).click();await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
-    assert.equal(await html.getAttribute('data-theme-pack'),'dawn');assert.equal(await page.locator('.hero-art').getAttribute('src'),'/themes/dawn-horizon.svg');
-    await page.locator('.hero-art').evaluate(img=>img.decode());
+    assert.equal(await html.getAttribute('data-theme-pack'),'dawn');assert.equal(await page.locator('.hero-mark img:visible').getAttribute('src'),'/hero-mark-light.png');
+    await page.locator('.hero-mark img:visible').evaluate(img=>img.decode());
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     assert.equal(await page.locator('.card').count(),7);
     assert.equal(await page.getByRole('link',{name:'WayMark 项目仓库',exact:true}).getAttribute('href'),'https://github.com/donma033x/WayMark');
