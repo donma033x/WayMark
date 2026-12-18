@@ -1,4 +1,3 @@
-import {parseBrowserBookmarks,decodeBookmarkFile} from './browser-bookmarks.js';
 import {chooseAddress} from './address-choice.js';
 const landing=new URL(location.href);
 const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
@@ -27,7 +26,7 @@ function feedback(element){
 function clearMotion(){for(const animation of feedbackAnimations.values())animation.cancel();feedbackAnimations.clear();document.documentElement.classList.remove('motion-theme');}
 mediaReduced.addEventListener('change',()=>{if(!hasMotion())clearMotion();});
 function placeSkeleton(){if(!list.querySelector('.skeletons'))list.replaceChildren(loadingTemplate.content.cloneNode(true));}
-placeSkeleton();
+if(list.getAttribute('aria-busy')!=='false')placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
@@ -70,7 +69,8 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag); if(cls)n.classNam
 const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
 const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO 登录',passwordEnabled:false};
-let editing=null, editScroll=null, version=0;
+const PAGE_SIZE=72;
+let editing=null, editScroll=null, version=0, visibleLimit=PAGE_SIZE, lastScope;
 const iconVersions=new Map();
 const refreshIconButton=$('#refresh-icon'), iconRefreshResult=$('#icon-refresh-result');
 const iconRefreshHint='重新抓取已保存的公开网址图标。同一主站的书签共用图标。';
@@ -90,13 +90,16 @@ function clearPrivate(){
   for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog])if(d.open)d.close();
   editForm.reset(); editing=null; moving=null; orderMode=false; endDrag(); network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
+function setCatalog(data){
+  if(state.auth&&!data.authenticated||state.viewer&&!data.viewer)clearPrivate();
+  state.items=data.bookmarks;state.auth=data.authenticated;state.viewer=data.viewer===true;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO 登录';state.passwordEnabled=data.passwordEnabled===true;
+}
 async function load(){
   const id=++version;
   try{
     const data=await api('bookmarks'+location.search);
     if(id!==version)return;
-    if(state.auth&&!data.authenticated||state.viewer&&!data.viewer) clearPrivate();
-    state.items=data.bookmarks;state.auth=data.authenticated;state.viewer=data.viewer===true;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO 登录';state.passwordEnabled=data.passwordEnabled===true;
+    setCatalog(data);
   } catch { if(id!==version)return; clearPrivate(); state.error='书签暂时无法加载。'; }
   state.loaded=true; render();
 }
@@ -117,7 +120,7 @@ function card(item){
     const version=iconVersions.get(new URL(item.url).origin);
     image.src=version?`${item.favicon}?v=${version}`:item.favicon;badge.append(image);
   }
-  const title=el('div','card-title'), h=el('h3');
+  const title=el('div','card-title'), h=el('h3');h.setAttribute('elementtiming','waymark-bookmark');
   const url=new URL(chosenAddress(item));
   const a=el('a','',item.title);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';a.title=item.title;
   h.append(a);title.append(h,el('div','domain',url.host));head.append(badge,title);
@@ -181,25 +184,44 @@ function render(){
   const tagMap=new Map();for(const i of byGroup) for(const t of i.tags)if(!tagMap.has(fold(t)))tagMap.set(fold(t),t);
   if(state.tag!==null&&!tagMap.has(state.tag))tagMap.set(state.tag,state.tag);
   tags.replaceChildren(...(tagMap.size?[button('tag','全部标签',state.tag===null,()=>{state.tag=null;render();})]:[]), ...[...tagMap].sort((a,b)=>collator.compare(a[1],b[1])).map(([key,t])=>button('tag',`# ${t}`,state.tag===key,()=>{state.tag=state.tag===key?null:key;render();})));
-  const terms=fold(search.value.trim()).split(/\s+/u).filter(Boolean);
+  const query=fold(search.value.trim()), terms=query.split(/\s+/u).filter(Boolean);
+  const viewKey=JSON.stringify([state.view,state.group,state.tag,query,orderMode]);
+  if(viewKey!==lastScope){lastScope=viewKey;visibleLimit=PAGE_SIZE;}
   const matches=byGroup.filter(i=>{
     if(!orderMode&&state.tag!==null&&!i.tags.some(t=>fold(t)===state.tag))return false;
     const hay=fold([i.title,i.url,i.description,i.group,...i.tags].join(' '));return terms.every(t=>hay.includes(t));
   });
-  matches.sort((a,b)=>terms.length?rank(b,terms)-rank(a,terms):0);
   $('#results-title').textContent=state.group||choices.find(v=>v[0]===state.view)?.[1]||'全部书签';
   $('#results-count').textContent=state.loaded&&!state.error?`${matches.length} 个链接`:'';
   list.setAttribute('aria-busy',String(!state.loaded));
   if(!state.loaded){placeSkeleton();return;}
   if(state.error){const p=el('div','empty',state.error+' '), b=el('button','button','重试');b.addEventListener('click',load);p.append(b);list.replaceChildren(p);return;}
   if(!matches.length){list.replaceChildren(el('p','empty',terms.length||state.tag?'没有匹配的书签。试试换个关键词或标签。':state.view==='private'?'还没有私密书签。可以从「添加书签」开始。':'这个分组还没有书签。'));return;}
-  if(terms.length){const grid=el('div','grid');grid.append(...matches.map(card));list.replaceChildren(grid);paintActive();return;}
+  const limit=orderMode?Infinity:visibleLimit;
+  const more=()=>{
+    if(matches.length<=limit)return;
+    const button=el('button','button quiet more-cards',`显示更多（还有 ${matches.length-limit} 个）`);button.type='button';
+    button.addEventListener('click',()=>{
+      const anchor=searchCards().at(-1)?.dataset.id;
+      visibleLimit+=PAGE_SIZE;render();
+      // Focus the first revealed link without shifting the reader to the top.
+      if(anchor){const cards=searchCards(), i=cards.findIndex(c=>c.dataset.id===anchor);cards[i+1]?.querySelector('a')?.focus({preventScroll:true});}
+    });
+    list.append(button);
+  };
+  if(terms.length){
+    const ranked=matches.map(item=>({item,score:rank(item,terms)})).sort((a,b)=>b.score-a.score).slice(0,limit);
+    const grid=el('div','grid');grid.append(...ranked.map(({item})=>card(item)));list.replaceChildren(grid);more();paintActive();return;
+  }
   const byName=new Map();for(const i of matches){if(!byName.has(i.group))byName.set(i.group,[]);byName.get(i.group).push(i);}
-  list.replaceChildren(...[...byName].sort((a,b)=>collator.compare(a[0],b[0])).map(([name,items])=>{
+  let remaining=limit;
+  list.replaceChildren(...[...byName].sort((a,b)=>collator.compare(a[0],b[0])).flatMap(([name,items])=>{
+    if(!remaining)return [];
     const section=el('section','group-block'), title=el('h3','group-head');title.append(icon('folder',15),el('span','',name));
     if(orderMode)dropZone(title,name,null);
-    const grid=el('div','grid');grid.append(...items.map(card));section.append(title,grid);return section;
-  }));
+    const grid=el('div','grid'), visible=items.slice(0,remaining);remaining-=visible.length;
+    grid.append(...visible.map(card));section.append(title,grid);return [section];
+  }));more();
 }
 function rank(item,terms){
   const name=fold(item.title), labels=item.tags.map(fold), group=fold(item.group), host=fold(new URL(item.url).hostname);
@@ -564,6 +586,7 @@ $('#browser-preview').addEventListener('click',async e=>{
   if(file.size>1400000){error(toolsDialog,'文件过大（最多 1.4 MB）。');return;}
   const version=browserPreviewVersion;e.target.disabled=true;
   try{
+    const {parseBrowserBookmarks,decodeBookmarkFile}=await import('./browser-bookmarks.js');
     const {data,skipped}=parseBrowserBookmarks(decodeBookmarkFile(await file.arrayBuffer()),{group,visibility});
     const form={data,preservePublic:visibility==='public'};
     const result=await api('import/preview',{method:'POST',body:form});
@@ -653,6 +676,16 @@ async function start(){
       broadcast?.postMessage('changed');say('已登录。');
     }catch(e){say(e.message);}
   }
-  await load();
+  const initial=$('#initial-catalog');
+  if(initial){
+    try{
+      const data=JSON.parse(initial.textContent);
+      if(Array.isArray(data.bookmarks)){
+        initial.remove();setCatalog(data);state.loaded=true;render();performance.mark('waymark-catalog-ready');return;
+      }
+    }catch{/* The ordinary API is still available if bootstrapping fails. */}
+    initial.remove();
+  }
+  await load();performance.mark('waymark-catalog-ready');
 }
 start();

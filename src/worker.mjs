@@ -1,3 +1,4 @@
+import {initialPage} from './initial-page.mjs';
 import {targetURL,updateIndicators,checkBookmarkNow,refreshBookmarkIcon,ICON_REFRESH_CRON,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
 import {claimsList,grantMatch} from './access.mjs';
 import {allowLoginAttempt} from './login-limit.mjs';
@@ -334,6 +335,35 @@ async function refreshFavicon(request,env,id){
   if(status==='conflict')fail(409,'这条书签已更改，请重试。');
   return json({status,...(bytes?{version:asHex(await sha(bytes))}:{})});
 }
+async function bookmarkCatalog(request,env,url){
+  const options=await loginOptions(env,url);
+  const owner = await authenticated(request, env, options);
+  const columns = `${baseColumns},check_enabled${owner?',private_note,alternate_json':''}`;
+  const viewer=owner?null:await viewerSession(request,env,options);
+  const filter=owner?'':`WHERE visibility='public'${viewer?` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})`:''}`;
+  let statement=env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
+  if(viewer)statement=statement.bind(await providerKey(options.sso),viewer.viewer_sub,viewer.viewer_groups);
+  const [{results},{results:cached},{results:health}]=await env.DB.batch([
+    statement, env.DB.prepare('SELECT origin FROM favicon_cache WHERE mime IS NOT NULL'),
+    env.DB.prepare('SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?').bind(epoch()-STALE_AFTER)
+  ]);
+  const icons=new Set(cached.map(x=>x.origin)), checks=new Map(health.map(x=>[x.bookmark_id,x]));
+  const bookmarks=results.map(row=>{
+    const out=represent(row,owner), link=targetURL(row.url);
+    if(row.visibility==='public'&&link){
+      if(icons.has(link.origin))out.favicon=`/api/favicon/${row.id}`;
+      if(owner)out.faviconRefreshable=true;
+    }
+    if(row.check_enabled&&(owner||row.visibility==='public')){
+      const health=checks.get(row.id);
+      out.status=health?.target===link?.href&&health?.status?health.status:'pending';
+      if(owner)out.statusEnabled=true;
+    }
+    return out;
+  });
+  const headers=!owner&&!viewer&&(request.headers.get('Cookie')||'').includes(`${SESSION}=`)?{'Set-Cookie':cookie('',0)}:{};
+  return {data:{authenticated:owner,...(viewer?{viewer:true}:{}),bookmarks,ssoAvailable:!!options.sso,ssoLabel:options.label,passwordEnabled:options.password},headers};
+}
 async function api(request, env, url, settings) {
   const {method} = request;
   const path = url.pathname;
@@ -363,34 +393,8 @@ async function api(request, env, url, settings) {
     if (digest) await env.DB.prepare('DELETE FROM sessions WHERE digest = ?').bind(digest).run();
     return json({authenticated:false},200,{'Set-Cookie':cookie('',0)});
   }
-  if (path === '/api/bookmarks' && method === 'GET') {
-    const options=await loginOptions(env,url);
-    const owner = await authenticated(request, env, options);
-    const columns = `${baseColumns},check_enabled${owner?',private_note,alternate_json':''}`;
-    const viewer=owner?null:await viewerSession(request,env,options);
-    const filter=owner?'':`WHERE visibility='public'${viewer?` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})`:''}`;
-    let statement=env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
-    if(viewer)statement=statement.bind(await providerKey(options.sso),viewer.viewer_sub,viewer.viewer_groups);
-    const [{results},{results:cached},{results:health}]=await env.DB.batch([
-      statement, env.DB.prepare('SELECT origin FROM favicon_cache WHERE mime IS NOT NULL'),
-      env.DB.prepare('SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?').bind(epoch()-STALE_AFTER)
-    ]);
-    const icons=new Set(cached.map(x=>x.origin)), checks=new Map(health.map(x=>[x.bookmark_id,x]));
-    const bookmarks=results.map(row=>{
-      const out=represent(row,owner), link=targetURL(row.url);
-      if(row.visibility==='public'&&link){
-        if(icons.has(link.origin))out.favicon=`/api/favicon/${row.id}`;
-        if(owner)out.faviconRefreshable=true;
-      }
-      if(row.check_enabled&&(owner||row.visibility==='public')){
-        const health=checks.get(row.id);
-        out.status=health?.target===link?.href&&health?.status?health.status:'pending';
-        if(owner)out.statusEnabled=true;
-      }
-      return out;
-    });
-    const headers=!owner&&!viewer&&(request.headers.get('Cookie')||'').includes(`${SESSION}=`)?{'Set-Cookie':cookie('',0)}:{};
-    return json({authenticated:owner,...(viewer?{viewer:true}:{}),bookmarks,ssoAvailable:!!options.sso,ssoLabel:options.label,passwordEnabled:options.password},200,headers);
+  if(path==='/api/bookmarks'&&method==='GET'){
+    const {data,headers}=await bookmarkCatalog(request,env,url);return json(data,200,headers);
   }
   if (path==='/api/order' && method==='POST')return move(request,env);
   if (['/api/import/preview','/api/import/commit'].includes(path) && method==='POST')return importAction(request,env,path);
@@ -429,6 +433,40 @@ async function api(request, env, url, settings) {
   }
   fail(404, '没有找到这个接口。');
 }
+// The catalog has the same ACL and field projection as the JSON endpoint. No
+// variation of this HTML may enter a shared cache, even for signed-out users.
+async function home(request,env,url){
+  const settingsPromise=readSettings(env.DB).then(settings=>{
+    const runtime=effectiveEnv(env,settings);runtime[oidcGeneration]=settings.generation;return runtime;
+  }).catch(()=>null);
+  const htmlURL=new URL('/',url), incoming=new Headers(request.headers);
+  for(const key of ['If-None-Match','If-Modified-Since','Range'])incoming.delete(key);
+  incoming.set('Accept-Encoding','identity');
+  const assetPromise=env.ASSETS.fetch(new Request(htmlURL,{method:request.method,headers:incoming}));
+  const context=settingsPromise.then(runtime=>{
+    if(!runtime)return null;
+    const param=passwordURLParam(runtime);
+    // URL-password landing still posts through the normal login path, before loading any data.
+    if(url.searchParams.has(param))return {param};
+    if(request.method==='HEAD')return null;
+    const catalog=bookmarkCatalog(request,runtime,url).then(({data})=>({html:initialPage(data),count:data.bookmarks.length})).catch(()=>null);
+    return {catalog};
+  });
+  const asset=await assetPromise, headers=new Headers(asset.headers);
+  for(const [key,value] of Object.entries(security))headers.set(key,value);
+  for(const key of ['ETag','Last-Modified','Content-Length','Content-Encoding'])headers.delete(key);
+  headers.set('Cache-Control','private, no-store');headers.set('CDN-Cache-Control','no-store');
+  headers.set('Cloudflare-CDN-Cache-Control','no-store');headers.append('Vary','Cookie');
+  const response=new Response(asset.body,{status:asset.status,headers});
+  if(request.method==='HEAD'||!asset.ok)return response;
+  const page=new HTMLRewriter();
+  if(url.search)page.on('html',{async element(el){const entry=await context;if(entry?.param)el.setAttribute('data-password-url-param',entry.param);}});
+  return page.on('#results-count',{
+    async element(el){const entry=await (await context)?.catalog;if(entry?.html)el.setInnerContent(`${entry.count} 个链接`);}
+  }).on('#results',{
+    async element(el){const entry=await (await context)?.catalog;if(entry?.html){el.setAttribute('aria-busy','false');el.setInnerContent(entry.html,{html:true});}}
+  }).transform(response);
+}
 export default {
   async scheduled(event,env){ await updateIndicators(env,Math.floor(event.scheduledTime/1000),fetch,event.cron===ICON_REFRESH_CRON); },
   async fetch(request,env) {
@@ -436,32 +474,18 @@ export default {
       const url = new URL(request.url);
       const oidcRoute=['/auth/oidc/start','/auth/oidc/callback'].includes(url.pathname);
       const apiRoute=url.pathname==='/api'||url.pathname.startsWith('/api/');
-      if(oidcRoute||apiRoute||(url.pathname==='/'&&request.method==='GET'&&url.search)){
+      if((url.pathname==='/'||url.pathname==='/index.html')&&['GET','HEAD'].includes(request.method))return await home(request,env,url);
+      if(oidcRoute||apiRoute){
         const settings=await readSettings(env.DB);
         env=effectiveEnv(env,settings);
         env[oidcGeneration]=settings.generation;
         if(oidcRoute)return await handleOIDC(request,env,{security,generation:settings.generation,createSession:(config,identity)=>createSession(env,url,config,identity)});
         if(apiRoute)return await api(request,env,url,settings);
       }
-      const param=passwordURLParam(env);
-      const credentialLanding=request.method==='GET'&&url.pathname==='/'&&url.searchParams.has(param);
-      if(credentialLanding){
-        // Pass only a clean URL to asset handling. The browser sends the password via the regular login POST.
-        url.searchParams.delete(param);
-        const headers=new Headers(request.headers);
-        headers.delete('If-None-Match');
-        headers.delete('If-Modified-Since');
-        request=new Request(url,{headers});
-      }
       const asset = await env.ASSETS.fetch(request);
       const headers = new Headers(asset.headers);
       for (const [key,value] of Object.entries(security)) headers.set(key,value);
-      if(credentialLanding)headers.set('Cache-Control','private, no-store');
-      const response=new Response(asset.body,{status:asset.status,headers});
-      if(credentialLanding&&asset.ok){
-        return new HTMLRewriter().on('html',{element(el){el.setAttribute('data-password-url-param',param);}}).transform(response);
-      }
-      return response;
+      return new Response(asset.body,{status:asset.status,headers});
     } catch (err) {
       if (err instanceof Problem) return json({error:err.message},err.status);
       return json({error:'服务暂时不可用，请稍后重试。'},503);

@@ -52,3 +52,5 @@
 .ordering .group-head[data-drop-side=end]{outline:2px dashed var(--focus);outline-offset:2px}
 .ordering .card-controls .edit-button{width:auto;min-height:40px;padding-inline:7px;white-space:nowrap}
 .ordering .card-controls .drag-handle{width:40px;padding:0}
+
+.more-cards{display:flex;margin:16px auto 0}

@@ -1351,8 +1351,28 @@ var require_saxes = __commonJS({
   }
 });
 
+// src/initial-page.mjs
+var escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]), collator = new Intl.Collator("zh-CN", { numeric: !0 }), states = { up: "\u5728\u7EBF", down: "\u65E0\u6CD5\u8BBF\u95EE", unknown: "\u65E0\u6CD5\u786E\u8BA4", pending: "\u5F85\u786E\u8BA4" }, sizes = /* @__PURE__ */ new Set(["normal", "compact", "featured"]), jsonText = (data) => JSON.stringify(data).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`), MAX_INITIAL_BYTES = 192 * 1024, MAX_SERVER_CARDS = 36, headingIcon = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h7l2 2h9v10H3z"/></svg>';
+function card(item, first) {
+  let url = new URL(item.url);
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return "";
+  let title = escape(item.title), letter = escape(Array.from(item.title)[0]?.toLocaleUpperCase() || "\xB7"), shade = [...item.title].reduce((n, c) => n + c.codePointAt(0), 0) % 5, badges = `${item.visibility === "private" ? '<span class="marker locked">\u79C1\u5BC6</span>' : ""}${Object.hasOwn(states, item.status) ? `<span class="marker service-mark" data-status="${item.status}"><span class="service-dot"></span>${states[item.status]}</span>` : ""}${item.pinned ? '<span class="marker locked">\u7F6E\u9876</span>' : ""}${item.tags.slice(0, 4).map((t) => `<span class="marker">#${escape(t)}</span>`).join("")}`;
+  return `<article class="card" data-id="${escape(item.id)}" data-size="${sizes.has(item.size) ? item.size : "normal"}"><div class="card-head"><span class="badge" data-color="${shade}" aria-hidden="true">${letter}</span><div class="card-title"><h3${first ? ' elementtiming="waymark-first-bookmark"' : ""}><a href="${escape(url.href)}" target="_blank" rel="noopener noreferrer" title="${title}">${title}</a></h3><div class="domain">${escape(url.host)}</div></div></div>${item.description ? `<p title="${escape(item.description)}">${escape(item.description)}</p>` : ""}${badges ? `<div class="card-tail">${badges}</div>` : ""}</article>`;
+}
+function initialPage(data) {
+  let serialized = jsonText(data), inline = new TextEncoder().encode(serialized).byteLength <= MAX_INITIAL_BYTES, groups = /* @__PURE__ */ new Map();
+  for (let item of data.bookmarks)
+    groups.has(item.group) || groups.set(item.group, []), groups.get(item.group).push(item);
+  let shown = 0;
+  return `${[...groups].sort((a, b) => collator.compare(a[0], b[0])).map(([group, items]) => {
+    if (shown >= MAX_SERVER_CARDS) return "";
+    let inner = items.slice(0, MAX_SERVER_CARDS - shown).map((item) => card(item, shown++ === 0)).join("");
+    return `<section class="group-block"><h3 class="group-head">${headingIcon}<span>${escape(group)}</span></h3><div class="grid">${inner}</div></section>`;
+  }).join("") || '<p class="empty">\u8FD9\u4E2A\u5206\u7EC4\u8FD8\u6CA1\u6709\u4E66\u7B7E\u3002</p>'}${inline ? `<script type="application/json" id="initial-catalog">${serialized}<\/script>` : ""}`;
+}
+
 // src/favicon-svg.mjs
-var import_saxes = __toESM(require_saxes(), 1), ns = "http://www.w3.org/2000/svg", words = (s) => new Set(s.split(" ")), shapes = words("path rect circle ellipse line polyline polygon"), elements = words("svg g defs clipPath mask linearGradient radialGradient stop path rect circle ellipse line polyline polygon"), definitions = words("defs clipPath mask linearGradient radialGradient"), attributes = words("id width height viewBox preserveAspectRatio x y x1 x2 y1 y2 rx ry cx cy r fx fy fr d points transform fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity color vector-effect clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity"), escape = (s) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), fragment = /^url\(#[\w.:-]+\)$/;
+var import_saxes = __toESM(require_saxes(), 1), ns = "http://www.w3.org/2000/svg", words = (s) => new Set(s.split(" ")), shapes = words("path rect circle ellipse line polyline polygon"), elements = words("svg g defs clipPath mask linearGradient radialGradient stop path rect circle ellipse line polyline polygon"), definitions = words("defs clipPath mask linearGradient radialGradient"), attributes = words("id width height viewBox preserveAspectRatio x y x1 x2 y1 y2 rx ry cx cy r fx fy fr d points transform fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity color vector-effect clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity"), escape2 = (s) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), fragment = /^url\(#[\w.:-]+\)$/;
 function staticSVG(bytes) {
   try {
     let xml = new TextDecoder("utf-8", { fatal: !0 }).decode(bytes), reader = new import_saxes.SaxesParser({ xmlns: !0 }), output = [], root = !1, drawn = !1, depth = 0, skip = 0, count = 0, hiddenAt = 0;
@@ -1376,7 +1396,7 @@ function staticSVG(bytes) {
       let tag2 = `<${local}`;
       depth === 1 && (tag2 += ` xmlns="${ns}"`);
       for (let { local: name, uri: attrNS, value } of Object.values(attrs))
-        attrNS || !attributes.has(name) || (name === "clip-path" || name === "mask") && value !== "none" && !fragment.test(value) || /url\s*\(/i.test(value) && !fragment.test(value) || /[\\;{}\u0000-\u0008\u000b-\u001f]/u.test(value) || value.includes("/*") || (tag2 += ` ${name}="${escape(value)}"`);
+        attrNS || !attributes.has(name) || (name === "clip-path" || name === "mask") && value !== "none" && !fragment.test(value) || /url\s*\(/i.test(value) && !fragment.test(value) || /[\\;{}\u0000-\u0008\u000b-\u001f]/u.test(value) || value.includes("/*") || (tag2 += ` ${name}="${escape2(value)}"`);
       output.push(tag2 + ">");
     }), reader.on("closetag", ({ local }) => {
       depth === hiddenAt && (hiddenAt = 0), depth--, skip ? skip-- : output.push(`</${local}>`);
@@ -1481,8 +1501,8 @@ function assetURL(raw, base) {
   }
 }
 var media = (r) => (r.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase(), accept = { page: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1", manifest: "application/manifest+json,application/json;q=0.9,*/*;q=0.1", icon: "image/svg+xml,image/png,image/webp,image/*;q=0.8,*/*;q=0.1" };
-function iconScore({ url, type, sizes, kind }) {
-  let ext = url.pathname.split(".").pop().toLowerCase(), svg = type === "image/svg+xml" || ext === "svg" || ext === "svgz", dims = String(sizes || "").toLowerCase().split(/\s+/).map((v) => {
+function iconScore({ url, type, sizes: sizes2, kind }) {
+  let ext = url.pathname.split(".").pop().toLowerCase(), svg = type === "image/svg+xml" || ext === "svg" || ext === "svgz", dims = String(sizes2 || "").toLowerCase().split(/\s+/).map((v) => {
     let m = /^(\d{1,5})x(\d{1,5})$/.exec(v);
     return m ? Math.min(Number(m[1]), Number(m[2])) : 0;
   }), size = Math.max(0, ...dims), png = type === "image/png" || ext === "png";
@@ -3052,6 +3072,23 @@ async function refreshFavicon(request, env, id) {
   let { status, bytes } = await refreshBookmarkIcon(env.DB, row, link.origin);
   return status === "conflict" && fail(409, "\u8FD9\u6761\u4E66\u7B7E\u5DF2\u66F4\u6539\uFF0C\u8BF7\u91CD\u8BD5\u3002"), json({ status, ...bytes ? { version: asHex(await sha(bytes)) } : {} });
 }
+async function bookmarkCatalog(request, env, url) {
+  let options = await loginOptions(env, url), owner = await authenticated(request, env, options), columns = `${baseColumns},check_enabled${owner ? ",private_note,alternate_json" : ""}`, viewer = owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
+  viewer && (statement = statement.bind(await providerKey(options.sso), viewer.viewer_sub, viewer.viewer_groups));
+  let [{ results }, { results: cached }, { results: health }] = await env.DB.batch([
+    statement,
+    env.DB.prepare("SELECT origin FROM favicon_cache WHERE mime IS NOT NULL"),
+    env.DB.prepare("SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?").bind(epoch2() - STALE_AFTER)
+  ]), icons = new Set(cached.map((x) => x.origin)), checks = new Map(health.map((x) => [x.bookmark_id, x])), bookmarks = results.map((row) => {
+    let out = represent(row, owner), link = targetURL(row.url);
+    if (row.visibility === "public" && link && (icons.has(link.origin) && (out.favicon = `/api/favicon/${row.id}`), owner && (out.faviconRefreshable = !0)), row.check_enabled && (owner || row.visibility === "public")) {
+      let health2 = checks.get(row.id);
+      out.status = health2?.target === link?.href && health2?.status ? health2.status : "pending", owner && (out.statusEnabled = !0);
+    }
+    return out;
+  }), headers = !owner && !viewer && (request.headers.get("Cookie") || "").includes(`${SESSION}=`) ? { "Set-Cookie": cookie("", 0) } : {};
+  return { data: { authenticated: owner, ...viewer ? { viewer: !0 } : {}, bookmarks, ssoAvailable: !!options.sso, ssoLabel: options.label, passwordEnabled: options.password }, headers };
+}
 async function api(request, env, url, settings) {
   let { method } = request, path = url.pathname;
   if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path.startsWith("/api/favicon/")) {
@@ -3075,21 +3112,8 @@ async function api(request, env, url, settings) {
     return digest2 && await env.DB.prepare("DELETE FROM sessions WHERE digest = ?").bind(digest2).run(), json({ authenticated: !1 }, 200, { "Set-Cookie": cookie("", 0) });
   }
   if (path === "/api/bookmarks" && method === "GET") {
-    let options = await loginOptions(env, url), owner = await authenticated(request, env, options), columns = `${baseColumns},check_enabled${owner ? ",private_note,alternate_json" : ""}`, viewer = owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
-    viewer && (statement = statement.bind(await providerKey(options.sso), viewer.viewer_sub, viewer.viewer_groups));
-    let [{ results }, { results: cached }, { results: health }] = await env.DB.batch([
-      statement,
-      env.DB.prepare("SELECT origin FROM favicon_cache WHERE mime IS NOT NULL"),
-      env.DB.prepare("SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?").bind(epoch2() - STALE_AFTER)
-    ]), icons = new Set(cached.map((x) => x.origin)), checks = new Map(health.map((x) => [x.bookmark_id, x])), bookmarks = results.map((row) => {
-      let out = represent(row, owner), link = targetURL(row.url);
-      if (row.visibility === "public" && link && (icons.has(link.origin) && (out.favicon = `/api/favicon/${row.id}`), owner && (out.faviconRefreshable = !0)), row.check_enabled && (owner || row.visibility === "public")) {
-        let health2 = checks.get(row.id);
-        out.status = health2?.target === link?.href && health2?.status ? health2.status : "pending", owner && (out.statusEnabled = !0);
-      }
-      return out;
-    }), headers = !owner && !viewer && (request.headers.get("Cookie") || "").includes(`${SESSION}=`) ? { "Set-Cookie": cookie("", 0) } : {};
-    return json({ authenticated: owner, ...viewer ? { viewer: !0 } : {}, bookmarks, ssoAvailable: !!options.sso, ssoLabel: options.label, passwordEnabled: options.password }, 200, headers);
+    let { data, headers } = await bookmarkCatalog(request, env, url);
+    return json(data, 200, headers);
   }
   if (path === "/api/order" && method === "POST") return move(request, env);
   if (["/api/import/preview", "/api/import/commit"].includes(path) && method === "POST") return importAction(request, env, path);
@@ -3122,6 +3146,39 @@ async function api(request, env, url, settings) {
   }
   fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u4E2A\u63A5\u53E3\u3002");
 }
+async function home(request, env, url) {
+  let settingsPromise = readSettings(env.DB).then((settings) => {
+    let runtime = effectiveEnv(env, settings);
+    return runtime[oidcGeneration] = settings.generation, runtime;
+  }).catch(() => null), htmlURL = new URL("/", url), incoming = new Headers(request.headers);
+  for (let key of ["If-None-Match", "If-Modified-Since", "Range"]) incoming.delete(key);
+  incoming.set("Accept-Encoding", "identity");
+  let assetPromise = env.ASSETS.fetch(new Request(htmlURL, { method: request.method, headers: incoming })), context = settingsPromise.then((runtime) => {
+    if (!runtime) return null;
+    let param = passwordURLParam(runtime);
+    return url.searchParams.has(param) ? { param } : request.method === "HEAD" ? null : { catalog: bookmarkCatalog(request, runtime, url).then(({ data }) => ({ html: initialPage(data), count: data.bookmarks.length })).catch(() => null) };
+  }), asset = await assetPromise, headers = new Headers(asset.headers);
+  for (let [key, value] of Object.entries(security)) headers.set(key, value);
+  for (let key of ["ETag", "Last-Modified", "Content-Length", "Content-Encoding"]) headers.delete(key);
+  headers.set("Cache-Control", "private, no-store"), headers.set("CDN-Cache-Control", "no-store"), headers.set("Cloudflare-CDN-Cache-Control", "no-store"), headers.append("Vary", "Cookie");
+  let response = new Response(asset.body, { status: asset.status, headers });
+  if (request.method === "HEAD" || !asset.ok) return response;
+  let page = new HTMLRewriter();
+  return url.search && page.on("html", { async element(el) {
+    let entry = await context;
+    entry?.param && el.setAttribute("data-password-url-param", entry.param);
+  } }), page.on("#results-count", {
+    async element(el) {
+      let entry = await (await context)?.catalog;
+      entry?.html && el.setInnerContent(`${entry.count} \u4E2A\u94FE\u63A5`);
+    }
+  }).on("#results", {
+    async element(el) {
+      let entry = await (await context)?.catalog;
+      entry?.html && (el.setAttribute("aria-busy", "false"), el.setInnerContent(entry.html, { html: !0 }));
+    }
+  }).transform(response);
+}
 var worker_default = {
   async scheduled(event, env) {
     await updateIndicators(env, Math.floor(event.scheduledTime / 1e3), fetch, event.cron === ICON_REFRESH_CRON);
@@ -3129,24 +3186,15 @@ var worker_default = {
   async fetch(request, env) {
     try {
       let url = new URL(request.url), oidcRoute = ["/auth/oidc/start", "/auth/oidc/callback"].includes(url.pathname), apiRoute = url.pathname === "/api" || url.pathname.startsWith("/api/");
-      if (oidcRoute || apiRoute || url.pathname === "/" && request.method === "GET" && url.search) {
+      if ((url.pathname === "/" || url.pathname === "/index.html") && ["GET", "HEAD"].includes(request.method)) return await home(request, env, url);
+      if (oidcRoute || apiRoute) {
         let settings = await readSettings(env.DB);
         if (env = effectiveEnv(env, settings), env[oidcGeneration] = settings.generation, oidcRoute) return await handleOIDC(request, env, { security, generation: settings.generation, createSession: (config, identity) => createSession(env, url, config, identity) });
         if (apiRoute) return await api(request, env, url, settings);
       }
-      let param = passwordURLParam(env), credentialLanding = request.method === "GET" && url.pathname === "/" && url.searchParams.has(param);
-      if (credentialLanding) {
-        url.searchParams.delete(param);
-        let headers2 = new Headers(request.headers);
-        headers2.delete("If-None-Match"), headers2.delete("If-Modified-Since"), request = new Request(url, { headers: headers2 });
-      }
       let asset = await env.ASSETS.fetch(request), headers = new Headers(asset.headers);
       for (let [key, value] of Object.entries(security)) headers.set(key, value);
-      credentialLanding && headers.set("Cache-Control", "private, no-store");
-      let response = new Response(asset.body, { status: asset.status, headers });
-      return credentialLanding && asset.ok ? new HTMLRewriter().on("html", { element(el) {
-        el.setAttribute("data-password-url-param", param);
-      } }).transform(response) : response;
+      return new Response(asset.body, { status: asset.status, headers });
     } catch (err) {
       return err instanceof Problem ? json({ error: err.message }, err.status) : json({ error: "\u670D\u52A1\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" }, 503);
     }
@@ -3170,8 +3218,7 @@ export function chooseAddress(item,selection,hostname){
   }
   return options.find(a=>a.mode===selection)?.url||item.url;
 }
-`, "text/javascript; charset=utf-8", '"f4824e83896fcbb0b1fe5cc61661eab9d2a1281f2432402443893c4593af6a62"', !1], "/app.js": [`import {parseBrowserBookmarks,decodeBookmarkFile} from './browser-bookmarks.js';
-import {chooseAddress} from './address-choice.js';
+`, "text/javascript; charset=utf-8", '"f4824e83896fcbb0b1fe5cc61661eab9d2a1281f2432402443893c4593af6a62"', !1], "/app.js": [`import {chooseAddress} from './address-choice.js';
 const landing=new URL(location.href);
 const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
 let urlPassword;
@@ -3199,7 +3246,7 @@ function feedback(element){
 function clearMotion(){for(const animation of feedbackAnimations.values())animation.cancel();feedbackAnimations.clear();document.documentElement.classList.remove('motion-theme');}
 mediaReduced.addEventListener('change',()=>{if(!hasMotion())clearMotion();});
 function placeSkeleton(){if(!list.querySelector('.skeletons'))list.replaceChildren(loadingTemplate.content.cloneNode(true));}
-placeSkeleton();
+if(list.getAttribute('aria-busy')!=='false')placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
@@ -3242,7 +3289,8 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag); if(cls)n.classNam
 const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
 const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO \u767B\u5F55',passwordEnabled:false};
-let editing=null, editScroll=null, version=0;
+const PAGE_SIZE=72;
+let editing=null, editScroll=null, version=0, visibleLimit=PAGE_SIZE, lastScope;
 const iconVersions=new Map();
 const refreshIconButton=$('#refresh-icon'), iconRefreshResult=$('#icon-refresh-result');
 const iconRefreshHint='\u91CD\u65B0\u6293\u53D6\u5DF2\u4FDD\u5B58\u7684\u516C\u5F00\u7F51\u5740\u56FE\u6807\u3002\u540C\u4E00\u4E3B\u7AD9\u7684\u4E66\u7B7E\u5171\u7528\u56FE\u6807\u3002';
@@ -3262,13 +3310,16 @@ function clearPrivate(){
   for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog])if(d.open)d.close();
   editForm.reset(); editing=null; moving=null; orderMode=false; endDrag(); network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
+function setCatalog(data){
+  if(state.auth&&!data.authenticated||state.viewer&&!data.viewer)clearPrivate();
+  state.items=data.bookmarks;state.auth=data.authenticated;state.viewer=data.viewer===true;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO \u767B\u5F55';state.passwordEnabled=data.passwordEnabled===true;
+}
 async function load(){
   const id=++version;
   try{
     const data=await api('bookmarks'+location.search);
     if(id!==version)return;
-    if(state.auth&&!data.authenticated||state.viewer&&!data.viewer) clearPrivate();
-    state.items=data.bookmarks;state.auth=data.authenticated;state.viewer=data.viewer===true;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO \u767B\u5F55';state.passwordEnabled=data.passwordEnabled===true;
+    setCatalog(data);
   } catch { if(id!==version)return; clearPrivate(); state.error='\u4E66\u7B7E\u6682\u65F6\u65E0\u6CD5\u52A0\u8F7D\u3002'; }
   state.loaded=true; render();
 }
@@ -3289,7 +3340,7 @@ function card(item){
     const version=iconVersions.get(new URL(item.url).origin);
     image.src=version?\`\${item.favicon}?v=\${version}\`:item.favicon;badge.append(image);
   }
-  const title=el('div','card-title'), h=el('h3');
+  const title=el('div','card-title'), h=el('h3');h.setAttribute('elementtiming','waymark-bookmark');
   const url=new URL(chosenAddress(item));
   const a=el('a','',item.title);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';a.title=item.title;
   h.append(a);title.append(h,el('div','domain',url.host));head.append(badge,title);
@@ -3353,25 +3404,44 @@ function render(){
   const tagMap=new Map();for(const i of byGroup) for(const t of i.tags)if(!tagMap.has(fold(t)))tagMap.set(fold(t),t);
   if(state.tag!==null&&!tagMap.has(state.tag))tagMap.set(state.tag,state.tag);
   tags.replaceChildren(...(tagMap.size?[button('tag','\u5168\u90E8\u6807\u7B7E',state.tag===null,()=>{state.tag=null;render();})]:[]), ...[...tagMap].sort((a,b)=>collator.compare(a[1],b[1])).map(([key,t])=>button('tag',\`# \${t}\`,state.tag===key,()=>{state.tag=state.tag===key?null:key;render();})));
-  const terms=fold(search.value.trim()).split(/\\s+/u).filter(Boolean);
+  const query=fold(search.value.trim()), terms=query.split(/\\s+/u).filter(Boolean);
+  const viewKey=JSON.stringify([state.view,state.group,state.tag,query,orderMode]);
+  if(viewKey!==lastScope){lastScope=viewKey;visibleLimit=PAGE_SIZE;}
   const matches=byGroup.filter(i=>{
     if(!orderMode&&state.tag!==null&&!i.tags.some(t=>fold(t)===state.tag))return false;
     const hay=fold([i.title,i.url,i.description,i.group,...i.tags].join(' '));return terms.every(t=>hay.includes(t));
   });
-  matches.sort((a,b)=>terms.length?rank(b,terms)-rank(a,terms):0);
   $('#results-title').textContent=state.group||choices.find(v=>v[0]===state.view)?.[1]||'\u5168\u90E8\u4E66\u7B7E';
   $('#results-count').textContent=state.loaded&&!state.error?\`\${matches.length} \u4E2A\u94FE\u63A5\`:'';
   list.setAttribute('aria-busy',String(!state.loaded));
   if(!state.loaded){placeSkeleton();return;}
   if(state.error){const p=el('div','empty',state.error+' '), b=el('button','button','\u91CD\u8BD5');b.addEventListener('click',load);p.append(b);list.replaceChildren(p);return;}
   if(!matches.length){list.replaceChildren(el('p','empty',terms.length||state.tag?'\u6CA1\u6709\u5339\u914D\u7684\u4E66\u7B7E\u3002\u8BD5\u8BD5\u6362\u4E2A\u5173\u952E\u8BCD\u6216\u6807\u7B7E\u3002':state.view==='private'?'\u8FD8\u6CA1\u6709\u79C1\u5BC6\u4E66\u7B7E\u3002\u53EF\u4EE5\u4ECE\u300C\u6DFB\u52A0\u4E66\u7B7E\u300D\u5F00\u59CB\u3002':'\u8FD9\u4E2A\u5206\u7EC4\u8FD8\u6CA1\u6709\u4E66\u7B7E\u3002'));return;}
-  if(terms.length){const grid=el('div','grid');grid.append(...matches.map(card));list.replaceChildren(grid);paintActive();return;}
+  const limit=orderMode?Infinity:visibleLimit;
+  const more=()=>{
+    if(matches.length<=limit)return;
+    const button=el('button','button quiet more-cards',\`\u663E\u793A\u66F4\u591A\uFF08\u8FD8\u6709 \${matches.length-limit} \u4E2A\uFF09\`);button.type='button';
+    button.addEventListener('click',()=>{
+      const anchor=searchCards().at(-1)?.dataset.id;
+      visibleLimit+=PAGE_SIZE;render();
+      // Focus the first revealed link without shifting the reader to the top.
+      if(anchor){const cards=searchCards(), i=cards.findIndex(c=>c.dataset.id===anchor);cards[i+1]?.querySelector('a')?.focus({preventScroll:true});}
+    });
+    list.append(button);
+  };
+  if(terms.length){
+    const ranked=matches.map(item=>({item,score:rank(item,terms)})).sort((a,b)=>b.score-a.score).slice(0,limit);
+    const grid=el('div','grid');grid.append(...ranked.map(({item})=>card(item)));list.replaceChildren(grid);more();paintActive();return;
+  }
   const byName=new Map();for(const i of matches){if(!byName.has(i.group))byName.set(i.group,[]);byName.get(i.group).push(i);}
-  list.replaceChildren(...[...byName].sort((a,b)=>collator.compare(a[0],b[0])).map(([name,items])=>{
+  let remaining=limit;
+  list.replaceChildren(...[...byName].sort((a,b)=>collator.compare(a[0],b[0])).flatMap(([name,items])=>{
+    if(!remaining)return [];
     const section=el('section','group-block'), title=el('h3','group-head');title.append(icon('folder',15),el('span','',name));
     if(orderMode)dropZone(title,name,null);
-    const grid=el('div','grid');grid.append(...items.map(card));section.append(title,grid);return section;
-  }));
+    const grid=el('div','grid'), visible=items.slice(0,remaining);remaining-=visible.length;
+    grid.append(...visible.map(card));section.append(title,grid);return [section];
+  }));more();
 }
 function rank(item,terms){
   const name=fold(item.title), labels=item.tags.map(fold), group=fold(item.group), host=fold(new URL(item.url).hostname);
@@ -3736,6 +3806,7 @@ $('#browser-preview').addEventListener('click',async e=>{
   if(file.size>1400000){error(toolsDialog,'\u6587\u4EF6\u8FC7\u5927\uFF08\u6700\u591A 1.4 MB\uFF09\u3002');return;}
   const version=browserPreviewVersion;e.target.disabled=true;
   try{
+    const {parseBrowserBookmarks,decodeBookmarkFile}=await import('./browser-bookmarks.js');
     const {data,skipped}=parseBrowserBookmarks(decodeBookmarkFile(await file.arrayBuffer()),{group,visibility});
     const form={data,preservePublic:visibility==='public'};
     const result=await api('import/preview',{method:'POST',body:form});
@@ -3825,10 +3896,20 @@ async function start(){
       broadcast?.postMessage('changed');say('\u5DF2\u767B\u5F55\u3002');
     }catch(e){say(e.message);}
   }
-  await load();
+  const initial=$('#initial-catalog');
+  if(initial){
+    try{
+      const data=JSON.parse(initial.textContent);
+      if(Array.isArray(data.bookmarks)){
+        initial.remove();setCatalog(data);state.loaded=true;render();performance.mark('waymark-catalog-ready');return;
+      }
+    }catch{/* The ordinary API is still available if bootstrapping fails. */}
+    initial.remove();
+  }
+  await load();performance.mark('waymark-catalog-ready');
 }
 start();
-`, "text/javascript; charset=utf-8", '"8b0d9b346d975318d0a95e236fd3eb66a95b313db32a80254828ac3fccc0d191"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"ff153075292a40bae2b8b2ceb763f92bda6e187c78cfdeb8d2ee1d925815eeb3"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
@@ -3876,13 +3957,14 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 <link rel="stylesheet" href="/motion.css">
 <script src="/themes/registry.js"><\/script>
 <script type="module" src="/install.js"><\/script>
+<link rel="modulepreload" href="/address-choice.js">
 <script type="module" src="/app.js"><\/script>
 </head>
 <body>
 <header class="topbar"><div class="topinner">
   <a class="brand" href="/" aria-label="\u8DEF\u6807\u9996\u9875"><img width="34" height="34" src="/icon.svg" alt=""><span>\u8DEF\u6807<small>WAYMARK</small></span></a>
   <div class="topactions">
-    <button id="theme" class="iconbutton" type="button" aria-label="\u5916\u89C2\u8BBE\u7F6E" title="\u5916\u89C2\u8BBE\u7F6E" aria-haspopup="dialog"></button>
+    <button id="theme" class="iconbutton" type="button" aria-label="\u5916\u89C2\u8BBE\u7F6E" title="\u5916\u89C2\u8BBE\u7F6E" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.1a1.9 1.9 0 0 0 1.4-3.2 1.3 1.3 0 0 1 1-2.2H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Zm-4 7h.1m3-3h.1m4 1h.1m2 3h.1"/></svg></button>
     <button id="login-toggle" class="button quiet" type="button">\u767B\u5F55</button>
     <button id="tools-toggle" class="button quiet" type="button" hidden>\u7BA1\u7406</button>
     <button id="add-top" class="button primary" type="button" hidden>\uFF0B \u6DFB\u52A0\u4E66\u7B7E</button>
@@ -3903,7 +3985,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
       <div class="hero-content"><div class="eyebrow"><span></span> WAYMARK \uFF0F BOOKMARKS</div>
       <h1 id="title">\u5E38\u7528\u7F51\u7AD9\uFF0C\u968F\u624B\u53EF\u8FBE\u3002</h1>
       <p>\u628A\u559C\u6B22\u7684\u94FE\u63A5\u653E\u5728\u4E00\u8D77\u3002\u9700\u8981\u65F6\uFF0C\u641C\u4E00\u4E0B\u5C31\u80FD\u627E\u5230\u3002</p>
-      <label class="search" for="search"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="\u641C\u7D22\u7AD9\u540D\u3001\u7F51\u5740\u3001\u5206\u7EC4\u6216\u6807\u7B7E" autocomplete="off" enterkeyhint="search" aria-describedby="search-keys"><span id="search-keys" class="sr-only">\u8F93\u5165\u540E\u53EF\u7528\u65B9\u5411\u952E\u9009\u62E9\uFF0C\u56DE\u8F66\u6253\u5F00\uFF0CEsc \u6E05\u7A7A\u3002</span><kbd aria-hidden="true">/</kbd></label></div>
+      <label class="search" for="search"><span id="search-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-4.35-4.35 M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z"/></svg></span><input id="search" type="search" placeholder="\u641C\u7D22\u7AD9\u540D\u3001\u7F51\u5740\u3001\u5206\u7EC4\u6216\u6807\u7B7E" autocomplete="off" enterkeyhint="search" aria-describedby="search-keys"><span id="search-keys" class="sr-only">\u8F93\u5165\u540E\u53EF\u7528\u65B9\u5411\u952E\u9009\u62E9\uFF0C\u56DE\u8F66\u6253\u5F00\uFF0CEsc \u6E05\u7A7A\u3002</span><kbd aria-hidden="true">/</kbd></label></div>
     </section>
     <section id="catalog" class="catalog" aria-labelledby="results-title">
       <div class="catalog-head"><div><div class="section-label">\u76EE\u5F55</div><h2 id="results-title">\u5168\u90E8\u4E66\u7B7E</h2></div><span id="results-count" aria-live="polite"></span></div>
@@ -4010,9 +4092,9 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
   <label class="check motion-preference"><input type="checkbox" class="motion-switch" role="switch" id="reduce-motion">\u51CF\u5C11\u52A8\u753B</label>
   <p class="hint">\u5916\u89C2\u504F\u597D\u53EA\u4FDD\u5B58\u5728\u5F53\u524D\u6D4F\u89C8\u5668\u3002\u7CFB\u7EDF\u8BBE\u7F6E\u4E3A\u51CF\u5C11\u52A8\u6001\u6548\u679C\u65F6\uFF0C\u4E5F\u4F1A\u81EA\u52A8\u51CF\u5C11\u52A8\u753B\u3002</p>
 </div></dialog>
-<noscript><p class="empty">\u6B64\u9875\u9762\u9700\u8981 JavaScript \u624D\u80FD\u663E\u793A\u4E66\u7B7E\u3002</p></noscript>
+<noscript><p class="empty">\u542F\u7528 JavaScript \u53EF\u641C\u7D22\u3001\u7B5B\u9009\u548C\u7BA1\u7406\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"9088cbbeba10542675b344a91e448c2198d3cc9ce74c3668ae8165cb4c71290d"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"7c6c868177f1ca5bb5217fb72884654f38fbb9f2cae5f95c99d23b390c16c7c6"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;
@@ -4183,7 +4265,9 @@ window.addEventListener('pagehide',clear);
 .ordering .group-head[data-drop-side=end]{outline:2px dashed var(--focus);outline-offset:2px}
 .ordering .card-controls .edit-button{width:auto;min-height:40px;padding-inline:7px;white-space:nowrap}
 .ordering .card-controls .drag-handle{width:40px;padding:0}
-`, "text/css; charset=utf-8", '"756874410e124e360539a8e7f89cdad955c92b8979cedd2bbf7faa63a7266ecb"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+
+.more-cards{display:flex;margin:16px auto 0}
+`, "text/css; charset=utf-8", '"c2b235a46b23dfd1bb78f5eadde2fa198eb5ed5ad1a913da64c2a1368f544bfd"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>

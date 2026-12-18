@@ -487,6 +487,8 @@ test('Casdoor viewers share only authorized groups; owner-only fields and endpoi
       const results=await (await call('/api/bookmarks','GET',null,viewer)).json();assert.equal(results.authenticated,false);assert.equal(results.viewer,true);
       const item=results.bookmarks.find(b=>b.id===saved[0]);assert.ok(item);assert.equal(item.note,undefined);assert.equal(item.alternates,undefined);
       assert.ok(!results.bookmarks.some(b=>b.id===saved[1]));
+      const html=await call('/','GET',null,viewer);assert.equal(html.headers.get('cache-control'),'private, no-store');
+      const source=await html.text();assert.match(source,/Fixture shared/);assert.doesNotMatch(source,/Fixture owner only|Owner note not shared|home\.invalid/);
       for(const path of ['/api/admin/settings','/api/admin/group-access','/api/export','/api/read-later'])assert.equal((await call(path,'GET',null,viewer)).status,401);
       assert.equal((await call(`/api/bookmarks/${saved[0]}`,'DELETE',null,viewer)).status,401);
       if(options.groups){
@@ -502,6 +504,7 @@ test('Casdoor viewers share only authorized groups; owner-only fields and endpoi
     const viewer=previous.headers.getSetCookie().find(x=>x.startsWith('__Host-waymark=v.')).split(';')[0];
     assert.equal((await call('/api/admin/group-access','PUT',{name:'Fixture shared',subs:[],groups:[]})).status,200);
     assert.ok(!(await (await call('/api/bookmarks','GET',null,viewer)).json()).bookmarks.some(b=>b.id===saved[0]));
+    assert.doesNotMatch(await (await call('/','GET',null,viewer)).text(),/Fixture shared/);
     const guests=await (await call('/api/bookmarks','GET',null,'')).json();assert.equal(guests.bookmarks.length,7);
   }finally{await call('/api/admin/group-access','PUT',{name:'Fixture shared',subs:[],groups:[]});for(const id of saved)await call(`/api/bookmarks/${id}`,'DELETE');}
 });

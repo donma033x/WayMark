@@ -289,10 +289,19 @@ test('Theme packs: original default, Dawn switch, separate saved color mode, and
   assert.deepEqual(issues,[]);
 });
 
+async function useCatalogFallback(page){
+  await page.route(base+'/',async route=>{
+    const response=await route.fetch();
+    const body=(await response.text()).replace(/<div id="results" class="results" aria-busy="false">[\s\S]*?<\/script><\/div>/,'<div id="results" class="results" aria-busy="true"></div>');
+    await route.fulfill({response,body});
+  },{times:1});
+}
+
 test('Motion: loading skeleton, press and focus feedback in both themes, and OS/site reduced-motion',async()=>{
   for(const [width,pack] of [[1100,'forest'],[1100,'dawn'],[390,'forest'],[390,'dawn']]){
     const page=await browser.newPage({viewport:{width,height:760},colorScheme:'light',reducedMotion:'no-preference',isMobile:width<700,hasTouch:width<700});
     let unblock;const barrier=new Promise(r=>{unblock=r;});
+    await useCatalogFallback(page);
     await page.route('**/api/bookmarks',async r=>{await barrier;await r.continue();},{times:1});
     if(pack==='dawn')await page.addInitScript(()=>localStorage.setItem('waymark-theme-pack','dawn'));
     await page.goto(base,{waitUntil:'domcontentloaded'});
@@ -324,6 +333,7 @@ test('Motion: loading skeleton, press and focus feedback in both themes, and OS/
     await page.close();
   }
   const reduced=await browser.newPage({viewport:{width:390,height:760},reducedMotion:'reduce',colorScheme:'light'});
+  await useCatalogFallback(reduced);
   let unblockReduced;const stop=new Promise(r=>{unblockReduced=r;});await reduced.route('**/api/bookmarks',async r=>{await stop;await r.continue();},{times:1});await reduced.goto(base,{waitUntil:'domcontentloaded'});
   await reduced.locator('.skeleton-card').first().waitFor();assert.equal(await reduced.locator('.skeleton-card').first().evaluate(el=>getComputedStyle(el,'::after').animationName),'none');unblockReduced();
   await reduced.getByRole('link',{name:'GitHub',exact:true}).waitFor();await reduced.getByRole('button',{name:'# 文档',exact:true}).click();
@@ -335,6 +345,7 @@ test('Optional proof video: render the actual interactions on the running Worker
   const path=process.env.WAYMARK_MOTION_VIDEO;await mkdir(path,{recursive:true});
   const ctx=await browser.newContext({viewport:{width:960,height:690},colorScheme:'light',reducedMotion:'no-preference',recordVideo:{dir:path,size:{width:960,height:690}}});
   const page=await ctx.newPage();
+  await useCatalogFallback(page);
   await page.route('**/api/bookmarks',async r=>{await new Promise(resolve=>setTimeout(resolve,850));await r.continue();},{times:1});
   await page.goto(base,{waitUntil:'domcontentloaded'});await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();await page.waitForTimeout(300);
   await page.locator('#search').focus();await page.waitForTimeout(500);
