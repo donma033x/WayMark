@@ -15,7 +15,7 @@
 
 **第一次用，点上面的 Deploy to Cloudflare。** 登录 Cloudflare，授权 GitHub，选好部署账号和仓库名，然后点 Deploy。Cloudflare 会在你的 GitHub 帐号里建一个副本，给站点绑定存书签的 D1 数据库，并部署到 `workers.dev`。不需要装 Node.js、开终端或买域名；在 Cloudflare 里选免费方案即可。
 
-- **以后怎么更新？** 你自己仓库的 `main` 一有新代码，Cloudflare 就会重新部署。这里指你仓库里的更新，不是自动同步 WayMark 原仓库的人改了什么。
+- **以后怎么更新？** 你自己仓库的 `main` 一有新代码，Cloudflare 就会重新部署。如果连接的是副本，原仓库的更新不会自动同步到副本；如果直接连接的是原仓库，推送到原仓库的 `main` 就会触发部署。
 - **仓库已经在你账号里？** 不必用按钮再建一份。用 [连接现有仓库](docs/deploy.md#连接现有-github-仓库)，以后推送 `main` 一样会自动部署。
 - **不想授权 GitHub？** 用 [手动粘贴单文件](docs/deploy.md#手动粘贴单文件)。全程在网页里操作，但要手动建数据库、粘贴两份文件，之后也不会自动更新。
 - **习惯用命令行？** 看 [Wrangler 部署](docs/deploy.md#wrangler-部署)。
