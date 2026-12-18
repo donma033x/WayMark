@@ -176,7 +176,6 @@ function card(item){
     head.append(controls);
   }else{const arrow=el('span','open-arrow');arrow.append(icon('arrow',16));head.append(arrow);}
   box.append(head);
-  if(item.description){const d=el('p','',item.description);d.title=item.description;box.append(d);}
   if(state.auth&&item.note){const note=el('p','private-note',item.note);note.title=item.note;box.append(note);}
   const meta=el('div','card-tail');
   if(item.visibility==='private'){const m=el('span','marker locked');m.append(icon('lock',10),document.createTextNode('私密'));meta.append(m);}
@@ -187,6 +186,11 @@ function card(item){
   }
   if(item.pinned){const m=el('span','marker locked');m.append(icon('star',10),document.createTextNode('置顶'));meta.append(m);}
   for(const tag of item.tags.slice(0,4)){meta.append(el('span','marker',`#${tag}`));}
+  if(item.description||meta.children.length){
+    const description=el('p','card-description',item.description||'');
+    if(item.description)description.title=item.description;else description.setAttribute('aria-hidden','true');
+    head.after(description);
+  }
   if(meta.children.length)box.append(meta);
   return box;
 }

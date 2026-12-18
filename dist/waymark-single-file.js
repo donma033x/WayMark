@@ -1743,7 +1743,7 @@ function card(item, first) {
   let url = new URL(item.url);
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return "";
   let title = escape2(item.title), letter = escape2(Array.from(item.title)[0]?.toLocaleUpperCase() || "\xB7"), shade = [...item.title].reduce((n, c) => n + c.codePointAt(0), 0) % 5, badges = `${item.visibility === "private" ? '<span class="marker locked">\u79C1\u5BC6</span>' : ""}${Object.hasOwn(states, item.status) ? `<span class="marker service-mark" data-status="${item.status}"><span class="service-dot"></span>${states[item.status]}</span>` : ""}${item.pinned ? '<span class="marker locked">\u7F6E\u9876</span>' : ""}${item.tags.slice(0, 4).map((t) => `<span class="marker">#${escape2(t)}</span>`).join("")}`;
-  return `<article class="card" data-id="${escape2(item.id)}" data-size="${sizes.has(item.size) ? item.size : "normal"}"><div class="card-head"><span class="badge" data-color="${shade}" aria-hidden="true">${letter}</span><div class="card-title"><h3${first ? ' elementtiming="waymark-first-bookmark"' : ""}><a href="${escape2(url.href)}" target="_blank" rel="noopener noreferrer" title="${title}">${title}</a></h3><div class="domain">${escape2(url.host)}</div></div></div>${item.description ? `<p title="${escape2(item.description)}">${escape2(item.description)}</p>` : ""}${badges ? `<div class="card-tail">${badges}</div>` : ""}</article>`;
+  return `<article class="card" data-id="${escape2(item.id)}" data-size="${sizes.has(item.size) ? item.size : "normal"}"><div class="card-head"><span class="badge" data-color="${shade}" aria-hidden="true">${letter}</span><div class="card-title"><h3${first ? ' elementtiming="waymark-first-bookmark"' : ""}><a href="${escape2(url.href)}" target="_blank" rel="noopener noreferrer" title="${title}">${title}</a></h3><div class="domain">${escape2(url.host)}</div></div></div>${item.description ? `<p class="card-description" title="${escape2(item.description)}">${escape2(item.description)}</p>` : badges ? '<p class="card-description" aria-hidden="true"></p>' : ""}${badges ? `<div class="card-tail">${badges}</div>` : ""}</article>`;
 }
 function initialPage(data, { inlineData = !0 } = {}) {
   let serialized = inlineData ? jsonText(data) : "", inline = inlineData && new TextEncoder().encode(serialized).byteLength <= MAX_INITIAL_BYTES, groups = /* @__PURE__ */ new Map();
@@ -3530,7 +3530,6 @@ function card(item){
     head.append(controls);
   }else{const arrow=el('span','open-arrow');arrow.append(icon('arrow',16));head.append(arrow);}
   box.append(head);
-  if(item.description){const d=el('p','',item.description);d.title=item.description;box.append(d);}
   if(state.auth&&item.note){const note=el('p','private-note',item.note);note.title=item.note;box.append(note);}
   const meta=el('div','card-tail');
   if(item.visibility==='private'){const m=el('span','marker locked');m.append(icon('lock',10),document.createTextNode('\u79C1\u5BC6'));meta.append(m);}
@@ -3541,6 +3540,11 @@ function card(item){
   }
   if(item.pinned){const m=el('span','marker locked');m.append(icon('star',10),document.createTextNode('\u7F6E\u9876'));meta.append(m);}
   for(const tag of item.tags.slice(0,4)){meta.append(el('span','marker',\`#\${tag}\`));}
+  if(item.description||meta.children.length){
+    const description=el('p','card-description',item.description||'');
+    if(item.description)description.title=item.description;else description.setAttribute('aria-hidden','true');
+    head.after(description);
+  }
   if(meta.children.length)box.append(meta);
   return box;
 }
@@ -4127,7 +4131,7 @@ async function start(){
   await load();performance.mark('waymark-catalog-ready');promptShare();
 }
 start();
-`, "text/javascript; charset=utf-8", '"beb5d54421bb2a93f26fc450c197c09e70522d7d4045c349b8d7c6e1da182683"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"9e7013369e09f68269cf36ba10393818c611ef538cc55ee0083e32e7b3ed2ea9"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
@@ -4530,7 +4534,12 @@ export function sharedDraft({url='',text='',title='',mode=''}){
 .share-url{overflow-wrap:anywhere;max-height:8em;overflow:auto}
 
 #link-audit-issues{padding-left:1.3em;margin:0;display:grid;gap:8px;color:var(--sub)}#link-audit-issues a{text-decoration:underline;overflow-wrap:anywhere}
-`, "text/css; charset=utf-8", '"4256b9ed06627e7b095b816d4eee644864b925375f2975ff96feb80195ed6121"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+
+/* Reserve the description slot even when it's empty, and anchor card metadata to the bottom of the grid row. */
+.card > .card-description{min-block-size:1.55em;min-block-size:1lh}
+.card > .card-tail{margin-block-start:auto}
+@media(max-width:720px){.card > .card-description{min-block-size:3.1em;min-block-size:2lh}}
+`, "text/css; charset=utf-8", '"d147d295fcf7f1c2360c3f75e5e445ad5e24caea2e2eacb2b4c98074aba07451"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>
