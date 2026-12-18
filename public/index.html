@@ -46,7 +46,7 @@
     </section>
     <section id="catalog" class="catalog" aria-labelledby="results-title">
       <div class="catalog-head"><div><div class="section-label">目录</div><h2 id="results-title">全部书签</h2></div><span id="results-count" aria-live="polite"></span></div>
-      <div id="order-tip" class="order-tip" hidden>排序模式：拖到同类卡片前，或拖到分组标题末尾。也可点「移动」。<button type="button" id="order-done" class="button quiet">结束排序</button></div>
+      <div id="order-tip" class="order-tip" hidden>排序模式：拖动手柄到任意卡片前后，或拖到分组标题追加。也可点「移动」。<button type="button" id="order-done" class="button quiet">结束排序</button></div>
       <div id="tags" class="tags" aria-label="按标签筛选"></div>
       <div id="results" class="results" aria-busy="true"></div>
       <template id="loading-skeleton">
@@ -87,7 +87,7 @@
     <div class="field-row"><label>分组<input name="group" required maxlength="40" list="group-options" placeholder="选已有分组或输入新分组"><datalist id="group-options"></datalist></label><label>可见范围<select name="visibility"><option value="private">私密 · 仅登录可见</option><option value="public">公开 · 任何人可见</option></select></label></div>
     <p class="hint visibility-hint" id="visibility-hint">默认保存为私密。</p>
     <label>标签 <small>选填，用逗号分隔</small><input name="tags" maxlength="260" placeholder="例如：工作, 文档"></label>
-    <div class="field-row"><label>卡片尺寸<select name="size"><option value="compact">紧凑</option><option value="normal">标准</option><option value="featured">宽卡</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">置顶</label></div>
+    <div class="field-row"><label>卡片尺寸<select name="size"><option value="compact">紧凑</option><option value="normal">标准</option><option value="featured">宽卡</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">置顶（勾选时移到首位）</label></div>
     <label class="check"><input type="checkbox" class="motion-switch" role="switch" name="statusEnabled">检查主地址是否在线</label><p class="hint">默认关闭。开启后，服务器定时对公网 HTTPS 主地址发送不含查询参数的 HEAD 请求；不检查内网或备用地址。</p>
     <div id="icon-tools" class="tool-section" hidden><button id="refresh-icon" class="button quiet" type="button">刷新图标</button><p id="icon-refresh-result" class="hint" role="status">重新抓取已保存的公开网址图标。同一主站的书签共用图标。</p></div>
     <details class="advanced"><summary>私密备注与备用网址</summary>

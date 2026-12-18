@@ -38,11 +38,14 @@ test('additive feature migrations preserve populated bookmarks, settings, old se
       INSERT INTO sessions VALUES ('previous-session',2000000000);
       INSERT INTO oidc_verified_origins VALUES ('existing-origin',1800000000);`);
     const changes=['bookmarks','runtime_settings','sessions','oidc_verified_origins'];
-    const before=changes.map(table=>db.prepare(`SELECT * FROM ${table}`).all());
+    const before=changes.map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
+    const groupOrder=order=>db.prepare(`SELECT id FROM bookmarks ORDER BY group_name COLLATE NOCASE, ${order}, title COLLATE NOCASE, id`).all();
+    const priorOrder=groupOrder('pinned DESC, display_order');
     for(const name of names.filter(n=>n>='0007'))db.exec(await sql(name));
+    assert.deepEqual(groupOrder('display_order'),priorOrder);
     for(const [i,table] of changes.entries()){
-      const rows=db.prepare(`SELECT * FROM ${table}`).all();assert.equal(rows.length,before[i].length);
-      before[i].forEach((old,j)=>assert.ok(Object.entries(old).every(([key,value])=>rows[j][key]===value)));
+      const rows=db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all();assert.equal(rows.length,before[i].length);
+      before[i].forEach((old,j)=>assert.ok(Object.entries(old).every(([key,value])=>(table==='bookmarks'&&key==='display_order')||rows[j][key]===value)));
     }
     assert.equal(db.prepare('SELECT count(*) AS n FROM bookmarks WHERE check_enabled=1').get().n,0);
     assert.equal(db.prepare('SELECT count(*) AS n FROM read_later').get().n,0);

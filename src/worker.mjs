@@ -176,7 +176,7 @@ function checkSetting(body){
   return +body.statusEnabled;
 }
 const baseColumns = 'id,title,url,description,group_name,tags_json,visibility,pinned,card_size';
-const sort = 'group_name COLLATE NOCASE,pinned DESC,display_order,title COLLATE NOCASE,id';
+const sort = 'group_name COLLATE NOCASE,display_order,title COLLATE NOCASE,id';
 function represent(row,owner=false) {
   const data={id:row.id,title:row.title,url:row.url,description:row.description,group:row.group_name,tags:JSON.parse(row.tags_json),visibility:row.visibility,pinned:!!row.pinned,size:row.card_size};
   if(owner){data.note=row.private_note;data.alternates=JSON.parse(row.alternate_json);}
@@ -229,12 +229,12 @@ async function move(request,env){
   const {id,beforeId,group:rawGroup}=await readJSON(request);
   const group=field(rawGroup,'目标分组',40,true);
   if(!validId(id) || (beforeId!==null && (!validId(beforeId) || id===beforeId))) fail(422,'书签位置无效。');
-  const result=await env.DB.prepare(`WITH candidate AS MATERIALIZED (SELECT id,pinned FROM bookmarks WHERE id=?1),
-  candidates AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY display_order,title COLLATE NOCASE,id) AS pos FROM bookmarks WHERE group_name=?2 AND id<>?1 AND pinned=(SELECT pinned FROM candidate)),
+  const result=await env.DB.prepare(`WITH candidate AS MATERIALIZED (SELECT id FROM bookmarks WHERE id=?1),
+  candidates AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY display_order,title COLLATE NOCASE,id) AS pos FROM bookmarks WHERE group_name=?2 AND id<>?1),
   stack AS MATERIALIZED (SELECT id,pos*2 AS seq FROM candidates UNION ALL SELECT id,COALESCE((SELECT pos*2-1 FROM candidates WHERE id=?3),(SELECT count(*)*2+1 FROM candidates)) FROM candidate WHERE ?3 IS NULL OR EXISTS(SELECT 1 FROM candidates WHERE id=?3)),
   placed AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY seq)*10 AS pos FROM stack WHERE EXISTS(SELECT 1 FROM candidate) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM candidates WHERE id=?3)))
   UPDATE bookmarks SET group_name=?2,display_order=(SELECT pos FROM placed WHERE placed.id=bookmarks.id),updated_at=?4 WHERE id IN (SELECT id FROM placed)`).bind(id,group,beforeId,epoch()).run();
-  if(!result.meta.changes)fail(409,'位置已变化或置顶状态不同，请刷新后再试。');
+  if(!result.meta.changes)fail(409,'位置已变化，请刷新后再试。');
   return json({id});
 }
 async function adminSettings(request,env,url,settings){
@@ -405,7 +405,7 @@ async function api(request, env, url, settings) {
     if (!await authenticated(request,env)) fail(401,'请先登录。');
     const body=await readJSON(request), values=validate(body), check=checkSetting(body)??0;
     const id=crypto.randomUUID(), now=epoch();
-    const result=await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id,...values,now,now,check,byteLen(values),check).run();
+    const result=await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id,...values,now,now,check,values[6],values[3],values[3],byteLen(values),check).run();
     if(!result.meta.changes)fail(409,'书签数量、存储容量或在线检查数已达到上限。');
     return json({id},201);
   }
@@ -416,7 +416,7 @@ async function api(request, env, url, settings) {
     let result;
     if (method === 'PUT') {
       const body=await readJSON(request), values=validate(body), check=checkSetting(body);
-      result=await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[3],values[6],...values,targetURL(values[1])?check:0,epoch(),id,id,byteLen(values),check).run();
+      result=await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN ?=1 AND pinned=0 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 WHEN group_name<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[6],values[3],values[3],values[3],...values,targetURL(values[1])?check:0,epoch(),id,id,byteLen(values),check).run();
       if(!result.meta.changes&&await env.DB.prepare('SELECT 1 FROM bookmarks WHERE id=?').bind(id).first())fail(409,'存储容量或在线检查数已达到上限。');
     } else {
       result = await env.DB.prepare('DELETE FROM bookmarks WHERE id = ?').bind(id).run();

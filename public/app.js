@@ -35,6 +35,7 @@ const groupAccessDialog=$('#group-access-dialog'),groupAccessForm=$('#group-acce
 const runtimeDialog=$('#runtime-dialog'),runtimeForm=$('#runtime-form'),runtimeFields=$('#runtime-fields');
 const networkNames={home:'家中 / 内网',vpn:'VPN',other:'其他'};
 let network='auto', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
+let touchDrag=null, scrollDragFrame=0, dropMark=null, reorderBusy=false;
 const addressFields=$('#alt-fields');
 for(const [mode,label] of Object.entries(networkNames)){
   const row=document.createElement('fieldset');row.className='tool-section';const legend=document.createElement('legend');legend.textContent=label;row.append(legend);
@@ -87,7 +88,7 @@ function clearPrivate(){
   version++; state.auth=false;state.viewer=false;clearInbox(); state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
   for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog])if(d.open)d.close();
-  editForm.reset(); editing=null; moving=null; orderMode=false; network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
+  editForm.reset(); editing=null; moving=null; orderMode=false; endDrag(); network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
 async function load(){
   const id=++version;
@@ -124,10 +125,21 @@ function card(item){
     const controls=el('div','card-controls');
     if(orderMode){
       box.draggable=true;a.tabIndex=-1;a.addEventListener('click',e=>e.preventDefault());
-      box.addEventListener('dragstart',e=>{if(e.target!==box)return;dragId=item.id;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',item.id);});
-      box.addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.is-over').forEach(n=>n.classList.remove('is-over'));});
-      dropZone(box,item.group,item.id,item.pinned);
-      const b=el('button','edit-button','移动');b.type='button';b.setAttribute('aria-label',`移动 ${item.title}`);b.addEventListener('click',()=>openMove(item));controls.append(b);
+      box.addEventListener('dragstart',e=>{
+        if(e.target!==box||touchDrag||reorderBusy){e.preventDefault();return;}
+        dragId=item.id;box.classList.add('is-dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',item.id);
+      });
+      box.addEventListener('dragend',endDrag);
+      dropZone(box,item.group,item.id);
+      const handle=el('button','edit-button drag-handle','⠿');handle.type='button';handle.setAttribute('aria-label',`拖动 ${item.title}`);handle.title='拖动排序';
+      handle.addEventListener('pointerdown',e=>startHandleDrag(e,item.id,box));
+      handle.addEventListener('pointermove',moveHandleDrag);
+      handle.addEventListener('pointerup',dropHandleDrag);
+      handle.addEventListener('pointercancel',endDrag);
+      handle.addEventListener('lostpointercapture',endDrag);
+      // Enter/Space on the drag handle opens the accessible move controls.
+      handle.addEventListener('click',e=>{if(e.detail===0)openMove(item);});
+      const b=el('button','edit-button','移动');b.type='button';b.setAttribute('aria-label',`移动 ${item.title}`);b.addEventListener('click',()=>openMove(item));controls.append(handle,b);
     }else{
       if(item.alternates?.length){const v=el('button','edit-button');v.type='button';v.setAttribute('aria-label',`选择 ${item.title} 的地址`);v.title='选择打开地址';v.append(icon('menu',15));v.addEventListener('click',()=>openAddresses(item));controls.append(v);}
       const b=el('button','edit-button');b.type='button';b.setAttribute('aria-label',`编辑 ${item.title}`);b.title=`编辑 ${item.title}`;b.append(icon('edit',15));b.addEventListener('click',()=>openEditor(item));controls.append(b);
@@ -154,12 +166,13 @@ function render(){
   $('#sso-entry').hidden=!state.sso;$('#sso-entry').textContent=state.ssoLabel;$('#sso-hint').hidden=!(state.sso&&state.passwordEnabled);$('#password-field').hidden=!state.passwordEnabled;$('#password-submit').hidden=!state.passwordEnabled;loginForm.elements.password.disabled=!state.passwordEnabled;loginToggle.hidden=!(state.auth||state.viewer||state.passwordEnabled||state.sso);
   loginToggle.textContent=(state.auth||state.viewer)?'退出登录':'登录'; add.hidden=!state.auth;$('#tools-toggle').hidden=!state.auth;$('#order-tip').hidden=!orderMode;list.classList.toggle('ordering',orderMode);search.disabled=orderMode;
   $('#access-label').textContent=state.auth?'已登录 · 管理模式':state.viewer?'已登录 · 分组访问':'公开导航';
-  const scope = state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
+  const scope = orderMode||state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
   const groupMap=countGroups(scope); const names=[...groupMap.keys()].sort(collator.compare);
   if(state.group!==null && !groupMap.has(state.group))state.group=null;
   const choices=[['all','全部书签','grid',state.items.length],['public','公开书签','globe',state.items.filter(v=>v.visibility==='public').length]];
   if(state.auth||state.viewer)choices.push(['private','私密书签','lock',state.items.filter(v=>v.visibility==='private').length]);
-  const inInbox=state.auth&&state.view==='inbox';
+  const inInbox=!orderMode&&state.auth&&state.view==='inbox';
+  views.hidden=orderMode;tags.hidden=orderMode;
   $('#inbox').hidden=!inInbox;$('#catalog').hidden=inInbox;
   views.replaceChildren(...choices.map(([key,name,ic,num])=>button('navitem',name,state.view===key&&state.group===null,()=>{state.view=key;state.group=null;state.tag=null;render();},ic,num)),...(state.auth?[button('navitem','稍后读',inInbox,()=>{state.view='inbox';state.group=null;state.tag=null;render();loadInbox();},'folder')]:[]));
   if(inInbox){groups.replaceChildren(...[...countGroups(state.items)].sort((a,b)=>collator.compare(a[0],b[0])).map(([name,n])=>button('navitem',name,false,()=>{state.view='all';state.group=name;state.tag=null;render();},'folder',n)));return;}
@@ -170,7 +183,7 @@ function render(){
   tags.replaceChildren(...(tagMap.size?[button('tag','全部标签',state.tag===null,()=>{state.tag=null;render();})]:[]), ...[...tagMap].sort((a,b)=>collator.compare(a[1],b[1])).map(([key,t])=>button('tag',`# ${t}`,state.tag===key,()=>{state.tag=state.tag===key?null:key;render();})));
   const terms=fold(search.value.trim()).split(/\s+/u).filter(Boolean);
   const matches=byGroup.filter(i=>{
-    if(state.tag!==null&&!i.tags.some(t=>fold(t)===state.tag))return false;
+    if(!orderMode&&state.tag!==null&&!i.tags.some(t=>fold(t)===state.tag))return false;
     const hay=fold([i.title,i.url,i.description,i.group,...i.tags].join(' '));return terms.every(t=>hay.includes(t));
   });
   matches.sort((a,b)=>terms.length?rank(b,terms)-rank(a,terms):0);
@@ -333,14 +346,78 @@ function openAddresses(item){
   }));
   addressDialog.showModal();
 }
-function dropZone(node,group,beforeId,pinned){
-  const valid=()=>dragId&&dragId!==beforeId&&(!beforeId||state.items.find(i=>i.id===dragId)?.pinned===pinned);
-  node.addEventListener('dragover',e=>{if(valid()){e.preventDefault();node.classList.add('is-over');e.dataTransfer.dropEffect='move';}});
-  node.addEventListener('dragleave',e=>{if(!node.contains(e.relatedTarget))node.classList.remove('is-over');});
-  node.addEventListener('drop',async e=>{if(!valid())return;e.preventDefault();e.stopPropagation();node.classList.remove('is-over');const id=dragId;dragId=null;try{await submitMove(id,group,beforeId);say('顺序已保存。');}catch(err){say(err.message);}});
+function dropPosition(node,y,id){
+  if(!node||!id||reorderBusy||!orderMode)return null;
+  const {sortGroup:group,sortId:target}=node.dataset;
+  if(target===id)return null;
+  if(!target)return {group,beforeId:null,side:'end',node};
+  const bounds=node.getBoundingClientRect();
+  if(y<bounds.top+bounds.height/2)return {group,beforeId:target,side:'before',node};
+  const peers=state.items.filter(item=>item.group===group&&item.id!==id);
+  return {group,beforeId:peers[peers.findIndex(item=>item.id===target)+1]?.id??null,side:'after',node};
 }
-async function submitMove(id,group,beforeId){await api('order',{method:'POST',body:{id,group,beforeId}});await load();}
-function movePeers(item){return state.items.filter(i=>i.group===item.group&&i.pinned===item.pinned);}
+function markDrop(target){
+  dropMark?.node.removeAttribute('data-drop-side');dropMark=target;
+  if(target)target.node.dataset.dropSide=target.side;
+}
+function endDrag(){
+  if(touchDrag?.active||dragId)list.querySelectorAll('.is-dragging').forEach(n=>n.classList.remove('is-dragging'));
+  touchDrag=null;dragId=null;markDrop(null);
+  cancelAnimationFrame(scrollDragFrame);scrollDragFrame=0;
+}
+async function dropBookmark(id,target){
+  endDrag();if(!target)return;
+  try{await submitMove(id,target.group,target.beforeId);say('顺序已保存。');}catch(e){say(e.message);}
+}
+function dropZone(node,group,id){
+  node.dataset.sortGroup=group;if(id)node.dataset.sortId=id;
+  node.addEventListener('dragover',e=>{
+    const target=dropPosition(node,e.clientY,dragId);
+    if(target){e.preventDefault();e.dataTransfer.dropEffect='move';markDrop(target);}
+  });
+  node.addEventListener('dragleave',e=>{if(dropMark?.node===node&&!node.contains(e.relatedTarget))markDrop(null);});
+  node.addEventListener('drop',e=>{
+    const id=dragId, target=dropPosition(node,e.clientY,id);
+    if(target){e.preventDefault();e.stopPropagation();void dropBookmark(id,target);}
+  });
+}
+function startHandleDrag(e,id,card){
+  if(!e.isPrimary||e.button!==0||touchDrag||reorderBusy)return;
+  e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
+  touchDrag={pointer:e.pointerId,id,card,startX:e.clientX,startY:e.clientY,active:false};
+}
+function handleTarget(x,y,id){return dropPosition(document.elementFromPoint(x,y)?.closest('[data-sort-group]'),y,id);}
+function scrollWhileDragging(){
+  if(!touchDrag?.active)return;
+  const {x,y,id}=touchDrag;
+  const edge=Math.min(65,innerHeight/6);
+  if(y<edge||y>innerHeight-edge){
+    window.scrollBy({top:y<edge?-12:12,behavior:'instant'});markDrop(handleTarget(x,y,id));
+  }
+  scrollDragFrame=requestAnimationFrame(scrollWhileDragging);
+}
+function moveHandleDrag(e){
+  if(touchDrag?.pointer!==e.pointerId)return;
+  const d=touchDrag;d.x=e.clientX;d.y=e.clientY;
+  if(!d.active){
+    if(Math.hypot(d.x-d.startX,d.y-d.startY)<7)return;
+    d.active=true;d.card.classList.add('is-dragging');scrollDragFrame=requestAnimationFrame(scrollWhileDragging);
+  }
+  markDrop(handleTarget(d.x,d.y,d.id));
+}
+function dropHandleDrag(e){
+  if(touchDrag?.pointer!==e.pointerId)return;
+  const {id,active}=touchDrag;
+  if(active)void dropBookmark(id,handleTarget(e.clientX,e.clientY,id));else endDrag();
+}
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(dragId||touchDrag))endDrag();});
+async function submitMove(id,group,beforeId){
+  if(reorderBusy)throw Error('正在保存顺序，请稍候。');
+  reorderBusy=true;
+  try{await api('order',{method:'POST',body:{id,group,beforeId}});await load();}
+  finally{reorderBusy=false;}
+}
+function movePeers(item){return state.items.filter(i=>i.group===item.group);}
 function openMove(item){
   if(!state.auth)return;
   moving=item;error(moveForm);$('#move-name').textContent=item.title;
@@ -360,7 +437,7 @@ moveForm.addEventListener('submit',async e=>{
   e.preventDefault();if(!moving)return;
   try{await submitMove(moving.id,moveForm.elements.group.value,null);moveDialog.close();say('书签已移动。');}catch(err){error(moveForm,err.message);}
 });
-function stopOrder(){orderMode=false;dragId=null;render();}
+function stopOrder(){orderMode=false;endDrag();render();}
 $('#order-done').addEventListener('click',stopOrder);
 const runtimeLabels={
   OIDC_ISSUER:'公开签发方',OIDC_INTERNAL_BASE:'Worker 访问的基址',OIDC_CLIENT_ID:'客户端 ID',OIDC_CLIENT_SECRET:'客户端密钥',OIDC_OWNER_SUB:'管理员用户 ID（sub）',OIDC_LABEL:'SSO 按钮文字',

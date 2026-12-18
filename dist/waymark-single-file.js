@@ -2905,7 +2905,7 @@ function parseURL(input) {
 function checkSetting(body) {
   return body.statusEnabled === void 0 ? null : (typeof body.statusEnabled != "boolean" && fail(422, "\u5728\u7EBF\u68C0\u67E5\u5F00\u5173\u65E0\u6548\u3002"), body.statusEnabled && !targetURL(body.url) && fail(422, "\u5728\u7EBF\u68C0\u67E5\u53EA\u652F\u6301\u4E0D\u7528\u81EA\u5B9A\u4E49\u7AEF\u53E3\u7684\u516C\u7F51 HTTPS \u57DF\u540D\u3002"), +body.statusEnabled);
 }
-var baseColumns = "id,title,url,description,group_name,tags_json,visibility,pinned,card_size", sort = "group_name COLLATE NOCASE,pinned DESC,display_order,title COLLATE NOCASE,id";
+var baseColumns = "id,title,url,description,group_name,tags_json,visibility,pinned,card_size", sort = "group_name COLLATE NOCASE,display_order,title COLLATE NOCASE,id";
 function represent(row, owner = !1) {
   let data = { id: row.id, title: row.title, url: row.url, description: row.description, group: row.group_name, tags: JSON.parse(row.tags_json), visibility: row.visibility, pinned: !!row.pinned, size: row.card_size };
   return owner && (data.note = row.private_note, data.alternates = JSON.parse(row.alternate_json)), data;
@@ -2959,11 +2959,11 @@ function validId(id) {
 async function move(request, env) {
   await loginRequired(request, env);
   let { id, beforeId, group: rawGroup } = await readJSON(request), group = field(rawGroup, "\u76EE\u6807\u5206\u7EC4", 40, !0);
-  return (!validId(id) || beforeId !== null && (!validId(beforeId) || id === beforeId)) && fail(422, "\u4E66\u7B7E\u4F4D\u7F6E\u65E0\u6548\u3002"), (await env.DB.prepare(`WITH candidate AS MATERIALIZED (SELECT id,pinned FROM bookmarks WHERE id=?1),
-  candidates AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY display_order,title COLLATE NOCASE,id) AS pos FROM bookmarks WHERE group_name=?2 AND id<>?1 AND pinned=(SELECT pinned FROM candidate)),
+  return (!validId(id) || beforeId !== null && (!validId(beforeId) || id === beforeId)) && fail(422, "\u4E66\u7B7E\u4F4D\u7F6E\u65E0\u6548\u3002"), (await env.DB.prepare(`WITH candidate AS MATERIALIZED (SELECT id FROM bookmarks WHERE id=?1),
+  candidates AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY display_order,title COLLATE NOCASE,id) AS pos FROM bookmarks WHERE group_name=?2 AND id<>?1),
   stack AS MATERIALIZED (SELECT id,pos*2 AS seq FROM candidates UNION ALL SELECT id,COALESCE((SELECT pos*2-1 FROM candidates WHERE id=?3),(SELECT count(*)*2+1 FROM candidates)) FROM candidate WHERE ?3 IS NULL OR EXISTS(SELECT 1 FROM candidates WHERE id=?3)),
   placed AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY seq)*10 AS pos FROM stack WHERE EXISTS(SELECT 1 FROM candidate) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM candidates WHERE id=?3)))
-  UPDATE bookmarks SET group_name=?2,display_order=(SELECT pos FROM placed WHERE placed.id=bookmarks.id),updated_at=?4 WHERE id IN (SELECT id FROM placed)`).bind(id, group, beforeId, epoch2()).run()).meta.changes || fail(409, "\u4F4D\u7F6E\u5DF2\u53D8\u5316\u6216\u7F6E\u9876\u72B6\u6001\u4E0D\u540C\uFF0C\u8BF7\u5237\u65B0\u540E\u518D\u8BD5\u3002"), json({ id });
+  UPDATE bookmarks SET group_name=?2,display_order=(SELECT pos FROM placed WHERE placed.id=bookmarks.id),updated_at=?4 WHERE id IN (SELECT id FROM placed)`).bind(id, group, beforeId, epoch2()).run()).meta.changes || fail(409, "\u4F4D\u7F6E\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u540E\u518D\u8BD5\u3002"), json({ id });
 }
 async function adminSettings(request, env, url, settings) {
   if (await loginRequired(request, env), request.method === "GET") {
@@ -3095,7 +3095,7 @@ async function api(request, env, url, settings) {
   if (path === "/api/bookmarks" && method === "POST") {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
     let body = await readJSON(request), values = validate(body), check = checkSetting(body) ?? 0, id = crypto.randomUUID(), now2 = epoch2();
-    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id, ...values, now2, now2, check, byteLen(values), check).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), json({ id }, 201);
+    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id, ...values, now2, now2, check, values[6], values[3], values[3], byteLen(values), check).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), json({ id }, 201);
   }
   if (path.startsWith("/api/bookmarks/") && ["PUT", "DELETE"].includes(method)) {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
@@ -3104,7 +3104,7 @@ async function api(request, env, url, settings) {
     let result;
     if (method === "PUT") {
       let body = await readJSON(request), values = validate(body), check = checkSetting(body);
-      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[3], values[6], ...values, targetURL(values[1]) ? check : 0, epoch2(), id, id, byteLen(values), check).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002");
+      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN ?=1 AND pinned=0 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 WHEN group_name<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[6], values[3], values[3], values[3], ...values, targetURL(values[1]) ? check : 0, epoch2(), id, id, byteLen(values), check).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002");
     } else
       result = await env.DB.prepare("DELETE FROM bookmarks WHERE id = ?").bind(id).run();
     return result.meta.changes || fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u4E66\u7B7E\u3002"), json({ id });
@@ -3196,6 +3196,7 @@ const groupAccessDialog=$('#group-access-dialog'),groupAccessForm=$('#group-acce
 const runtimeDialog=$('#runtime-dialog'),runtimeForm=$('#runtime-form'),runtimeFields=$('#runtime-fields');
 const networkNames={home:'\u5BB6\u4E2D / \u5185\u7F51',vpn:'VPN',other:'\u5176\u4ED6'};
 let network='auto', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
+let touchDrag=null, scrollDragFrame=0, dropMark=null, reorderBusy=false;
 const addressFields=$('#alt-fields');
 for(const [mode,label] of Object.entries(networkNames)){
   const row=document.createElement('fieldset');row.className='tool-section';const legend=document.createElement('legend');legend.textContent=label;row.append(legend);
@@ -3248,7 +3249,7 @@ function clearPrivate(){
   version++; state.auth=false;state.viewer=false;clearInbox(); state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
   for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,groupAccessDialog])if(d.open)d.close();
-  editForm.reset(); editing=null; moving=null; orderMode=false; network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
+  editForm.reset(); editing=null; moving=null; orderMode=false; endDrag(); network='auto'; resetImport(true);resetBrowserImport(true); $('#address-list').replaceChildren();render();
 }
 async function load(){
   const id=++version;
@@ -3285,10 +3286,21 @@ function card(item){
     const controls=el('div','card-controls');
     if(orderMode){
       box.draggable=true;a.tabIndex=-1;a.addEventListener('click',e=>e.preventDefault());
-      box.addEventListener('dragstart',e=>{if(e.target!==box)return;dragId=item.id;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',item.id);});
-      box.addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.is-over').forEach(n=>n.classList.remove('is-over'));});
-      dropZone(box,item.group,item.id,item.pinned);
-      const b=el('button','edit-button','\u79FB\u52A8');b.type='button';b.setAttribute('aria-label',\`\u79FB\u52A8 \${item.title}\`);b.addEventListener('click',()=>openMove(item));controls.append(b);
+      box.addEventListener('dragstart',e=>{
+        if(e.target!==box||touchDrag||reorderBusy){e.preventDefault();return;}
+        dragId=item.id;box.classList.add('is-dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',item.id);
+      });
+      box.addEventListener('dragend',endDrag);
+      dropZone(box,item.group,item.id);
+      const handle=el('button','edit-button drag-handle','\u283F');handle.type='button';handle.setAttribute('aria-label',\`\u62D6\u52A8 \${item.title}\`);handle.title='\u62D6\u52A8\u6392\u5E8F';
+      handle.addEventListener('pointerdown',e=>startHandleDrag(e,item.id,box));
+      handle.addEventListener('pointermove',moveHandleDrag);
+      handle.addEventListener('pointerup',dropHandleDrag);
+      handle.addEventListener('pointercancel',endDrag);
+      handle.addEventListener('lostpointercapture',endDrag);
+      // Enter/Space on the drag handle opens the accessible move controls.
+      handle.addEventListener('click',e=>{if(e.detail===0)openMove(item);});
+      const b=el('button','edit-button','\u79FB\u52A8');b.type='button';b.setAttribute('aria-label',\`\u79FB\u52A8 \${item.title}\`);b.addEventListener('click',()=>openMove(item));controls.append(handle,b);
     }else{
       if(item.alternates?.length){const v=el('button','edit-button');v.type='button';v.setAttribute('aria-label',\`\u9009\u62E9 \${item.title} \u7684\u5730\u5740\`);v.title='\u9009\u62E9\u6253\u5F00\u5730\u5740';v.append(icon('menu',15));v.addEventListener('click',()=>openAddresses(item));controls.append(v);}
       const b=el('button','edit-button');b.type='button';b.setAttribute('aria-label',\`\u7F16\u8F91 \${item.title}\`);b.title=\`\u7F16\u8F91 \${item.title}\`;b.append(icon('edit',15));b.addEventListener('click',()=>openEditor(item));controls.append(b);
@@ -3315,12 +3327,13 @@ function render(){
   $('#sso-entry').hidden=!state.sso;$('#sso-entry').textContent=state.ssoLabel;$('#sso-hint').hidden=!(state.sso&&state.passwordEnabled);$('#password-field').hidden=!state.passwordEnabled;$('#password-submit').hidden=!state.passwordEnabled;loginForm.elements.password.disabled=!state.passwordEnabled;loginToggle.hidden=!(state.auth||state.viewer||state.passwordEnabled||state.sso);
   loginToggle.textContent=(state.auth||state.viewer)?'\u9000\u51FA\u767B\u5F55':'\u767B\u5F55'; add.hidden=!state.auth;$('#tools-toggle').hidden=!state.auth;$('#order-tip').hidden=!orderMode;list.classList.toggle('ordering',orderMode);search.disabled=orderMode;
   $('#access-label').textContent=state.auth?'\u5DF2\u767B\u5F55 \xB7 \u7BA1\u7406\u6A21\u5F0F':state.viewer?'\u5DF2\u767B\u5F55 \xB7 \u5206\u7EC4\u8BBF\u95EE':'\u516C\u5F00\u5BFC\u822A';
-  const scope = state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
+  const scope = orderMode||state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
   const groupMap=countGroups(scope); const names=[...groupMap.keys()].sort(collator.compare);
   if(state.group!==null && !groupMap.has(state.group))state.group=null;
   const choices=[['all','\u5168\u90E8\u4E66\u7B7E','grid',state.items.length],['public','\u516C\u5F00\u4E66\u7B7E','globe',state.items.filter(v=>v.visibility==='public').length]];
   if(state.auth||state.viewer)choices.push(['private','\u79C1\u5BC6\u4E66\u7B7E','lock',state.items.filter(v=>v.visibility==='private').length]);
-  const inInbox=state.auth&&state.view==='inbox';
+  const inInbox=!orderMode&&state.auth&&state.view==='inbox';
+  views.hidden=orderMode;tags.hidden=orderMode;
   $('#inbox').hidden=!inInbox;$('#catalog').hidden=inInbox;
   views.replaceChildren(...choices.map(([key,name,ic,num])=>button('navitem',name,state.view===key&&state.group===null,()=>{state.view=key;state.group=null;state.tag=null;render();},ic,num)),...(state.auth?[button('navitem','\u7A0D\u540E\u8BFB',inInbox,()=>{state.view='inbox';state.group=null;state.tag=null;render();loadInbox();},'folder')]:[]));
   if(inInbox){groups.replaceChildren(...[...countGroups(state.items)].sort((a,b)=>collator.compare(a[0],b[0])).map(([name,n])=>button('navitem',name,false,()=>{state.view='all';state.group=name;state.tag=null;render();},'folder',n)));return;}
@@ -3331,7 +3344,7 @@ function render(){
   tags.replaceChildren(...(tagMap.size?[button('tag','\u5168\u90E8\u6807\u7B7E',state.tag===null,()=>{state.tag=null;render();})]:[]), ...[...tagMap].sort((a,b)=>collator.compare(a[1],b[1])).map(([key,t])=>button('tag',\`# \${t}\`,state.tag===key,()=>{state.tag=state.tag===key?null:key;render();})));
   const terms=fold(search.value.trim()).split(/\\s+/u).filter(Boolean);
   const matches=byGroup.filter(i=>{
-    if(state.tag!==null&&!i.tags.some(t=>fold(t)===state.tag))return false;
+    if(!orderMode&&state.tag!==null&&!i.tags.some(t=>fold(t)===state.tag))return false;
     const hay=fold([i.title,i.url,i.description,i.group,...i.tags].join(' '));return terms.every(t=>hay.includes(t));
   });
   matches.sort((a,b)=>terms.length?rank(b,terms)-rank(a,terms):0);
@@ -3494,14 +3507,78 @@ function openAddresses(item){
   }));
   addressDialog.showModal();
 }
-function dropZone(node,group,beforeId,pinned){
-  const valid=()=>dragId&&dragId!==beforeId&&(!beforeId||state.items.find(i=>i.id===dragId)?.pinned===pinned);
-  node.addEventListener('dragover',e=>{if(valid()){e.preventDefault();node.classList.add('is-over');e.dataTransfer.dropEffect='move';}});
-  node.addEventListener('dragleave',e=>{if(!node.contains(e.relatedTarget))node.classList.remove('is-over');});
-  node.addEventListener('drop',async e=>{if(!valid())return;e.preventDefault();e.stopPropagation();node.classList.remove('is-over');const id=dragId;dragId=null;try{await submitMove(id,group,beforeId);say('\u987A\u5E8F\u5DF2\u4FDD\u5B58\u3002');}catch(err){say(err.message);}});
+function dropPosition(node,y,id){
+  if(!node||!id||reorderBusy||!orderMode)return null;
+  const {sortGroup:group,sortId:target}=node.dataset;
+  if(target===id)return null;
+  if(!target)return {group,beforeId:null,side:'end',node};
+  const bounds=node.getBoundingClientRect();
+  if(y<bounds.top+bounds.height/2)return {group,beforeId:target,side:'before',node};
+  const peers=state.items.filter(item=>item.group===group&&item.id!==id);
+  return {group,beforeId:peers[peers.findIndex(item=>item.id===target)+1]?.id??null,side:'after',node};
 }
-async function submitMove(id,group,beforeId){await api('order',{method:'POST',body:{id,group,beforeId}});await load();}
-function movePeers(item){return state.items.filter(i=>i.group===item.group&&i.pinned===item.pinned);}
+function markDrop(target){
+  dropMark?.node.removeAttribute('data-drop-side');dropMark=target;
+  if(target)target.node.dataset.dropSide=target.side;
+}
+function endDrag(){
+  if(touchDrag?.active||dragId)list.querySelectorAll('.is-dragging').forEach(n=>n.classList.remove('is-dragging'));
+  touchDrag=null;dragId=null;markDrop(null);
+  cancelAnimationFrame(scrollDragFrame);scrollDragFrame=0;
+}
+async function dropBookmark(id,target){
+  endDrag();if(!target)return;
+  try{await submitMove(id,target.group,target.beforeId);say('\u987A\u5E8F\u5DF2\u4FDD\u5B58\u3002');}catch(e){say(e.message);}
+}
+function dropZone(node,group,id){
+  node.dataset.sortGroup=group;if(id)node.dataset.sortId=id;
+  node.addEventListener('dragover',e=>{
+    const target=dropPosition(node,e.clientY,dragId);
+    if(target){e.preventDefault();e.dataTransfer.dropEffect='move';markDrop(target);}
+  });
+  node.addEventListener('dragleave',e=>{if(dropMark?.node===node&&!node.contains(e.relatedTarget))markDrop(null);});
+  node.addEventListener('drop',e=>{
+    const id=dragId, target=dropPosition(node,e.clientY,id);
+    if(target){e.preventDefault();e.stopPropagation();void dropBookmark(id,target);}
+  });
+}
+function startHandleDrag(e,id,card){
+  if(!e.isPrimary||e.button!==0||touchDrag||reorderBusy)return;
+  e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
+  touchDrag={pointer:e.pointerId,id,card,startX:e.clientX,startY:e.clientY,active:false};
+}
+function handleTarget(x,y,id){return dropPosition(document.elementFromPoint(x,y)?.closest('[data-sort-group]'),y,id);}
+function scrollWhileDragging(){
+  if(!touchDrag?.active)return;
+  const {x,y,id}=touchDrag;
+  const edge=Math.min(65,innerHeight/6);
+  if(y<edge||y>innerHeight-edge){
+    window.scrollBy({top:y<edge?-12:12,behavior:'instant'});markDrop(handleTarget(x,y,id));
+  }
+  scrollDragFrame=requestAnimationFrame(scrollWhileDragging);
+}
+function moveHandleDrag(e){
+  if(touchDrag?.pointer!==e.pointerId)return;
+  const d=touchDrag;d.x=e.clientX;d.y=e.clientY;
+  if(!d.active){
+    if(Math.hypot(d.x-d.startX,d.y-d.startY)<7)return;
+    d.active=true;d.card.classList.add('is-dragging');scrollDragFrame=requestAnimationFrame(scrollWhileDragging);
+  }
+  markDrop(handleTarget(d.x,d.y,d.id));
+}
+function dropHandleDrag(e){
+  if(touchDrag?.pointer!==e.pointerId)return;
+  const {id,active}=touchDrag;
+  if(active)void dropBookmark(id,handleTarget(e.clientX,e.clientY,id));else endDrag();
+}
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(dragId||touchDrag))endDrag();});
+async function submitMove(id,group,beforeId){
+  if(reorderBusy)throw Error('\u6B63\u5728\u4FDD\u5B58\u987A\u5E8F\uFF0C\u8BF7\u7A0D\u5019\u3002');
+  reorderBusy=true;
+  try{await api('order',{method:'POST',body:{id,group,beforeId}});await load();}
+  finally{reorderBusy=false;}
+}
+function movePeers(item){return state.items.filter(i=>i.group===item.group);}
 function openMove(item){
   if(!state.auth)return;
   moving=item;error(moveForm);$('#move-name').textContent=item.title;
@@ -3521,7 +3598,7 @@ moveForm.addEventListener('submit',async e=>{
   e.preventDefault();if(!moving)return;
   try{await submitMove(moving.id,moveForm.elements.group.value,null);moveDialog.close();say('\u4E66\u7B7E\u5DF2\u79FB\u52A8\u3002');}catch(err){error(moveForm,err.message);}
 });
-function stopOrder(){orderMode=false;dragId=null;render();}
+function stopOrder(){orderMode=false;endDrag();render();}
 $('#order-done').addEventListener('click',stopOrder);
 const runtimeLabels={
   OIDC_ISSUER:'\u516C\u5F00\u7B7E\u53D1\u65B9',OIDC_INTERNAL_BASE:'Worker \u8BBF\u95EE\u7684\u57FA\u5740',OIDC_CLIENT_ID:'\u5BA2\u6237\u7AEF ID',OIDC_CLIENT_SECRET:'\u5BA2\u6237\u7AEF\u5BC6\u94A5',OIDC_OWNER_SUB:'\u7BA1\u7406\u5458\u7528\u6237 ID\uFF08sub\uFF09',OIDC_LABEL:'SSO \u6309\u94AE\u6587\u5B57',
@@ -3738,7 +3815,7 @@ async function start(){
   await load();
 }
 start();
-`, "text/javascript; charset=utf-8", '"74c3c905f8fb9400d162da5fb10aba437ef8b4c9445661a717ec376877893a25"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"bad64ea6d305f7814347c83faa7771a791a291b1fc396efe15da035e98c97b1c"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
@@ -3817,7 +3894,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
     </section>
     <section id="catalog" class="catalog" aria-labelledby="results-title">
       <div class="catalog-head"><div><div class="section-label">\u76EE\u5F55</div><h2 id="results-title">\u5168\u90E8\u4E66\u7B7E</h2></div><span id="results-count" aria-live="polite"></span></div>
-      <div id="order-tip" class="order-tip" hidden>\u6392\u5E8F\u6A21\u5F0F\uFF1A\u62D6\u5230\u540C\u7C7B\u5361\u7247\u524D\uFF0C\u6216\u62D6\u5230\u5206\u7EC4\u6807\u9898\u672B\u5C3E\u3002\u4E5F\u53EF\u70B9\u300C\u79FB\u52A8\u300D\u3002<button type="button" id="order-done" class="button quiet">\u7ED3\u675F\u6392\u5E8F</button></div>
+      <div id="order-tip" class="order-tip" hidden>\u6392\u5E8F\u6A21\u5F0F\uFF1A\u62D6\u52A8\u624B\u67C4\u5230\u4EFB\u610F\u5361\u7247\u524D\u540E\uFF0C\u6216\u62D6\u5230\u5206\u7EC4\u6807\u9898\u8FFD\u52A0\u3002\u4E5F\u53EF\u70B9\u300C\u79FB\u52A8\u300D\u3002<button type="button" id="order-done" class="button quiet">\u7ED3\u675F\u6392\u5E8F</button></div>
       <div id="tags" class="tags" aria-label="\u6309\u6807\u7B7E\u7B5B\u9009"></div>
       <div id="results" class="results" aria-busy="true"></div>
       <template id="loading-skeleton">
@@ -3858,7 +3935,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
     <div class="field-row"><label>\u5206\u7EC4<input name="group" required maxlength="40" list="group-options" placeholder="\u9009\u5DF2\u6709\u5206\u7EC4\u6216\u8F93\u5165\u65B0\u5206\u7EC4"><datalist id="group-options"></datalist></label><label>\u53EF\u89C1\u8303\u56F4<select name="visibility"><option value="private">\u79C1\u5BC6 \xB7 \u4EC5\u767B\u5F55\u53EF\u89C1</option><option value="public">\u516C\u5F00 \xB7 \u4EFB\u4F55\u4EBA\u53EF\u89C1</option></select></label></div>
     <p class="hint visibility-hint" id="visibility-hint">\u9ED8\u8BA4\u4FDD\u5B58\u4E3A\u79C1\u5BC6\u3002</p>
     <label>\u6807\u7B7E <small>\u9009\u586B\uFF0C\u7528\u9017\u53F7\u5206\u9694</small><input name="tags" maxlength="260" placeholder="\u4F8B\u5982\uFF1A\u5DE5\u4F5C, \u6587\u6863"></label>
-    <div class="field-row"><label>\u5361\u7247\u5C3A\u5BF8<select name="size"><option value="compact">\u7D27\u51D1</option><option value="normal">\u6807\u51C6</option><option value="featured">\u5BBD\u5361</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">\u7F6E\u9876</label></div>
+    <div class="field-row"><label>\u5361\u7247\u5C3A\u5BF8<select name="size"><option value="compact">\u7D27\u51D1</option><option value="normal">\u6807\u51C6</option><option value="featured">\u5BBD\u5361</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">\u7F6E\u9876\uFF08\u52FE\u9009\u65F6\u79FB\u5230\u9996\u4F4D\uFF09</label></div>
     <label class="check"><input type="checkbox" class="motion-switch" role="switch" name="statusEnabled">\u68C0\u67E5\u4E3B\u5730\u5740\u662F\u5426\u5728\u7EBF</label><p class="hint">\u9ED8\u8BA4\u5173\u95ED\u3002\u5F00\u542F\u540E\uFF0C\u670D\u52A1\u5668\u5B9A\u65F6\u5BF9\u516C\u7F51 HTTPS \u4E3B\u5730\u5740\u53D1\u9001\u4E0D\u542B\u67E5\u8BE2\u53C2\u6570\u7684 HEAD \u8BF7\u6C42\uFF1B\u4E0D\u68C0\u67E5\u5185\u7F51\u6216\u5907\u7528\u5730\u5740\u3002</p>
     <div id="icon-tools" class="tool-section" hidden><button id="refresh-icon" class="button quiet" type="button">\u5237\u65B0\u56FE\u6807</button><p id="icon-refresh-result" class="hint" role="status">\u91CD\u65B0\u6293\u53D6\u5DF2\u4FDD\u5B58\u7684\u516C\u5F00\u7F51\u5740\u56FE\u6807\u3002\u540C\u4E00\u4E3B\u7AD9\u7684\u4E66\u7B7E\u5171\u7528\u56FE\u6807\u3002</p></div>
     <details class="advanced"><summary>\u79C1\u5BC6\u5907\u6CE8\u4E0E\u5907\u7528\u7F51\u5740</summary>
@@ -3922,7 +3999,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 </div></dialog>
 <noscript><p class="empty">\u6B64\u9875\u9762\u9700\u8981 JavaScript \u624D\u80FD\u663E\u793A\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"28d87875db6c2cbedf6853865654cd78b2e9d7faadecb23ccf6865232de643e0"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"7b147137ffd3bc056ed0dc48615cb769324866a1a7169ac162c4656a65b84152"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;
@@ -4045,7 +4122,7 @@ window.addEventListener('pagehide',clear);
 @media(max-width:350px){.grid,.field-row{grid-template-columns:1fr}.brand small{display:none}.topactions .button{font-size:12px}.hero h1{max-width:100%}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 @media(max-width:720px){.topactions .button,.topactions .iconbutton,.sidebar .navitem,.search,.edit-button{min-height:44px}.topactions .iconbutton,.edit-button{min-width:44px}.tag{min-height:34px}.card p{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.hero p{max-width:100%}}
-.sr-only{position:absolute;width:1px;height:1px;padding:0;clip-path:inset(50%);overflow:hidden;white-space:nowrap}.card[data-size=compact]{padding:9px 11px;gap:5px}.card[data-size=compact] .badge{width:28px;height:28px;border-radius:7px}.card[data-size=featured]{grid-column:span 2;background:var(--card-featured);border-color:color-mix(in srgb,var(--focus) 40%,var(--line))}.card[data-size=featured] .badge{width:42px;height:42px}.card[data-size=featured] h3{font-size:16px}.card.keyboard-active{outline:2px solid var(--focus);outline-offset:2px;box-shadow:var(--shadow)}.card-controls{display:flex;gap:4px;flex:none}.card-controls button{position:relative;z-index:1}.card .private-note{white-space:normal;color:var(--card-inset);border-left:2px solid var(--focus);padding-left:7px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.order-tip{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px;background:var(--active);color:var(--accent-text);padding:8px 10px;border-radius:9px;font-size:12px}.ordering .card{cursor:grab}.ordering .card a{pointer-events:none}.ordering .card.is-over,.ordering .group-head.is-over{outline:2px dashed var(--focus);outline-offset:3px}.ordering .group-head{padding:8px;border-radius:7px}.form textarea,.tool-section input[type=file]{padding:9px 10px;width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}.form textarea{resize:vertical}.advanced,.tool-section{border:1px solid var(--line);padding:9px 11px;border-radius:9px}.advanced summary{cursor:pointer;font-weight:700;color:var(--accent-text)}.advanced label,.advanced p{margin-top:8px}.pinned-field{align-self:end;padding-bottom:8px}.tool-section{display:grid;gap:8px}.tool-section h3{font-size:14px}.tool-actions{display:flex;gap:6px;flex-wrap:wrap}.address-list{display:grid;gap:7px}.address-list a{overflow-wrap:anywhere;white-space:normal;justify-content:flex-start;padding-block:6px}.address-list small{font-size:10px}.import-row{margin-top:5px;color:var(--sub);overflow-wrap:anywhere}.import-row strong{color:var(--text)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;clip-path:inset(50%);overflow:hidden;white-space:nowrap}.card[data-size=compact]{padding:9px 11px;gap:5px}.card[data-size=compact] .badge{width:28px;height:28px;border-radius:7px}.card[data-size=featured]{grid-column:span 2;background:var(--card-featured);border-color:color-mix(in srgb,var(--focus) 40%,var(--line))}.card[data-size=featured] .badge{width:42px;height:42px}.card[data-size=featured] h3{font-size:16px}.card.keyboard-active{outline:2px solid var(--focus);outline-offset:2px;box-shadow:var(--shadow)}.card-controls{display:flex;gap:4px;flex:none}.card-controls button{position:relative;z-index:1}.card .private-note{white-space:normal;color:var(--card-inset);border-left:2px solid var(--focus);padding-left:7px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.order-tip{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px;background:var(--active);color:var(--accent-text);padding:8px 10px;border-radius:9px;font-size:12px}.ordering .card{cursor:grab}.ordering .card a{pointer-events:none}.ordering .group-head{padding:8px;border-radius:7px}.form textarea,.tool-section input[type=file]{padding:9px 10px;width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}.form textarea{resize:vertical}.advanced,.tool-section{border:1px solid var(--line);padding:9px 11px;border-radius:9px}.advanced summary{cursor:pointer;font-weight:700;color:var(--accent-text)}.advanced label,.advanced p{margin-top:8px}.pinned-field{align-self:end;padding-bottom:8px}.tool-section{display:grid;gap:8px}.tool-section h3{font-size:14px}.tool-actions{display:flex;gap:6px;flex-wrap:wrap}.address-list{display:grid;gap:7px}.address-list a{overflow-wrap:anywhere;white-space:normal;justify-content:flex-start;padding-block:6px}.address-list small{font-size:10px}.import-row{margin-top:5px;color:var(--sub);overflow-wrap:anywhere}.import-row strong{color:var(--text)}
 @media(max-width:720px){.card[data-size=featured]{grid-column:span 2}.card[data-size=featured] .badge{width:34px;height:34px}.topactions [hidden]{display:none}.topactions .button{font-size:12px;padding:0 6px}.topactions .iconbutton{min-width:33px}.card-controls{gap:2px;flex-wrap:wrap;justify-content:end}.card-controls .edit-button{min-width:32px;width:32px}.ordering .grid{grid-template-columns:1fr}.ordering .card,.ordering .card[data-size=featured]{grid-column:span 1}.ordering .card-controls .edit-button{width:auto;padding:0 8px}.tool-section .button{min-height:44px}}
 @media(max-width:350px){.card[data-size=featured]{grid-column:span 1}.topactions .button{font-size:11px}}
 @media(max-width:350px){.topinner{padding-inline:9px;gap:5px}.topactions{gap:4px}.brand{gap:6px}.topactions .button{padding-inline:5px}}
@@ -4085,7 +4162,15 @@ window.addEventListener('pagehide',clear);
 .service-dot { width:.46rem;height:.46rem;border-radius:50%;background:currentColor;opacity:.65 }
 .service-mark[data-status=up] .service-dot { background:#27834c;opacity:1 }
 .service-mark[data-status=down] .service-dot { background:#bc4839;opacity:1 }
-`, "text/css; charset=utf-8", '"6d384c63cfd845452af54521e7114ed05ae4bcf5c811c0c39d19cc41ef42a4fc"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+
+.ordering .drag-handle{touch-action:none;cursor:grab;min-width:40px;min-height:40px;font-size:22px;line-height:1;user-select:none;-webkit-touch-callout:none}
+.ordering .card.is-dragging{opacity:.55}
+.ordering .card[data-drop-side]::before{content:'';position:absolute;inset-inline:0;height:3px;border-radius:4px;background:var(--focus);pointer-events:none}
+.ordering .card[data-drop-side=before]::before{top:-6px}.ordering .card[data-drop-side=after]::before{bottom:-6px}
+.ordering .group-head[data-drop-side=end]{outline:2px dashed var(--focus);outline-offset:2px}
+.ordering .card-controls .edit-button{width:auto;min-height:40px;padding-inline:7px;white-space:nowrap}
+.ordering .card-controls .drag-handle{width:40px;padding:0}
+`, "text/css; charset=utf-8", '"756874410e124e360539a8e7f89cdad955c92b8979cedd2bbf7faa63a7266ecb"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>
