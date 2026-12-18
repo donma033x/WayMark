@@ -24,6 +24,9 @@ test('Unified catalog navigation handles large and small libraries with no overf
       await page.addInitScript(theme=>{localStorage.setItem('waymark-theme-pack',theme);localStorage.setItem('waymark-theme',theme==='dawn'?'dark':'light');},theme);
       await page.goto(base);await page.locator('#palette-open:enabled').waitFor();
       const heroHeading=await page.locator('.hero h1').boundingBox();
+      const heroName=await page.locator('.hero-title-name').boundingBox(), heroTagline=await page.locator('.hero-title-line').boundingBox();
+      assert.equal(await page.locator('.hero h1').innerText(),'路标 · WAYMARK\n在旷野中·安静守望');
+      assert.equal(heroName.x,heroTagline.x);assert.ok(heroTagline.y>=heroName.y+heroName.height);
       const heroSearch=await page.locator('#palette-open').boundingBox();
       const heroMark=await page.locator('.hero-mark').boundingBox();
       assert.equal(heroHeading.x,heroSearch.x);

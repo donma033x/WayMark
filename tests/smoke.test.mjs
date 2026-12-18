@@ -270,7 +270,7 @@ test('Theme packs: original default, Dawn switch, separate saved color mode, and
     assert.equal(await html.getAttribute('data-theme-pack'),'dawn');
     await page.waitForFunction(()=>getComputedStyle(document.body).backgroundColor==='rgb(246, 246, 245)');
     assert.equal(await page.locator('.hero img:visible').count(),1);
-    assert.equal(await page.locator('.hero h1').textContent(),'路标·在旷野中，安静守望');
+    assert.equal(await page.locator('.hero h1').innerText(),'路标 · WAYMARK\n在旷野中·安静守望');
     if(process.env.WAYMARK_SHOTS&&width===390)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-theme-switcher-390.png'),animations:'disabled'});
     await dialog.getByRole('button',{name:'关闭'}).click();await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
     assert.equal(await html.getAttribute('data-theme-pack'),'dawn');assert.equal(await page.locator('.hero-mark img:visible').getAttribute('src'),'/hero-mark-light.png');

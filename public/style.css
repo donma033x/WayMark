@@ -144,10 +144,11 @@
 html[data-theme-pack] .hero{justify-content:center;min-height:0}
 html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23px,4.5vw,47px) 22px;display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px 29px;text-align:left}
 .hero .hero-content .palette-launch{width:100%;margin:0}
-.hero h1#title{font-size:clamp(29px,3.65vw,47px);max-width:100%;margin:0;grid-column:2}
-.hero-title-part{white-space:nowrap}
-.hero-title-dot{margin-inline:.22em}
-.hero-title-comma{margin-inline-start:-.14em;margin-inline-end:-.38em}
+.hero h1#title{display:grid;gap:6px;grid-column:2;min-width:0;max-width:100%;margin:0;font-size:clamp(29px,3.4vw,44px);line-height:1.1;letter-spacing:-.035em}
+.hero-title-name,.hero-title-line{display:block;white-space:nowrap}
+.hero-title-wordmark{font-size:.78em;font-weight:750;letter-spacing:.02em}
+.hero-title-line{font-size:.70em;font-weight:650;line-height:1.26;letter-spacing:.015em}
+.hero-title-divider{margin-inline:.14em}
 .hero-mark{position:relative;grid-column:1;grid-row:1 / span 2;min-width:0}
 .hero-mark img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
 .hero-mark img+img,[data-theme="dark"] .hero-mark img:first-child{display:none}
@@ -158,12 +159,13 @@ html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23
 }
 @media(max-width:720px){
  html[data-theme-pack] .hero .hero-content{width:min(100%,560px);padding:22px clamp(12px,4vw,23px);grid-template-columns:clamp(78px,24vw,112px) minmax(0,1fr);gap:8px clamp(9px,3.55vw,17px)}
- .hero h1#title{font-size:clamp(17px,4.9vw,26px)}
+ .hero h1#title{gap:4px;font-size:clamp(19px,6.15vw,33px)}
  .hero .hero-content .palette-launch{gap:7px;padding-inline:7px;min-width:0}
  .hero .palette-launch-copy strong{font-size:12px}
 }
 @media(max-width:365px){
  .hero .palette-mobile-arrow{display:none}
+ html[data-theme-pack] .hero .hero-content{grid-template-columns:clamp(58px,23vw,85px) minmax(0,1fr)}
 }
 
 .card .archive-link{position:relative;z-index:1;color:var(--card-inset);font-weight:650;text-decoration:underline;text-underline-offset:2px}
