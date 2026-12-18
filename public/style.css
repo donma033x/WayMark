@@ -144,3 +144,10 @@
 .hero h1#title{font-size:clamp(27px,3.35vw,46px);text-wrap:balance;margin-bottom:12px}
 .hero-title-ending{white-space:nowrap}
 @media(max-width:720px){.hero h1#title{font-size:clamp(20px,5.45vw,31px);max-width:100%}}
+
+.hero-mark{display:block;width:62px;height:62px;margin:0 0 10px}
+.hero-mark img{display:block;width:100%;height:100%}
+.hero-mark img+img,[data-theme="dark"] .hero-mark img:first-child{display:none}
+[data-theme="dark"] .hero-mark img+img{display:block}
+[data-theme-pack="dawn"] .hero-mark{margin-inline:auto}
+@media(max-width:720px){.hero-mark{width:48px;height:48px;margin-bottom:8px}}
