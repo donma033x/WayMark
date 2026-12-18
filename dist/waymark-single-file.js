@@ -1029,7 +1029,7 @@ function configuredURL(value, localTest) {
 function optionalURL(value, localTest) {
   return value === void 0 || value === "" ? null : configuredURL(value, localTest);
 }
-function oidcSettings(env, requestOrigin) {
+function oidcSettings(env, requestOrigin, generation = 0) {
   try {
     let { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_OWNER_SUB: ownerSub, OIDC_REDIRECT_ORIGINS: rawOrigins } = env;
     if (![issuer, clientId, clientSecret, ownerSub, rawOrigins].every((s) => typeof s == "string" && s.length > 0 && s.length < 4096)) return null;
@@ -1040,7 +1040,7 @@ function oidcSettings(env, requestOrigin) {
     let upstream = new URL(issuer), requestURL = new URL(requestOrigin), parsedOrigins = rawOrigins.split(",").map((s) => new URL(s.trim())), localTest = env.OIDC_LOCAL_TEST === "yes" && loopback(requestURL) && loopback(upstream) && parsedOrigins.every(loopback);
     if (!localTest && [upstream, requestURL, ...parsedOrigins].some((u) => u.protocol !== "https:") || upstream.origin + (upstream.pathname === "/" ? "" : upstream.pathname) !== issuer || upstream.pathname.endsWith("/") && upstream.pathname !== "/" || upstream.username || upstream.password || upstream.hash || upstream.search || appName && upstream.pathname !== "/" || requestURL.origin !== requestOrigin || parsedOrigins.some((u) => u.username || u.password || u.pathname !== "/" || u.hash || u.search) || !parsedOrigins.some((u) => u.origin === requestOrigin)) return null;
     let internal = optionalURL(env.OIDC_INTERNAL_BASE, localTest), internalBase = internal ? internal.origin + internal.pathname.replace(/\/$/, "") : issuer, token = optionalURL(env.OIDC_TOKEN_ENDPOINT, localTest), jwks = optionalURL(env.OIDC_JWKS_URI, localTest), authorize = optionalURL(env.OIDC_AUTHORIZATION_ENDPOINT, localTest);
-    return authorize && authorize.origin !== upstream.origin ? null : { issuer, internalBase, token, jwks, authorize, clientId, clientSecret, ownerSub, algorithm, appName, tokenAuth, origin: requestOrigin, redirectUri: requestOrigin + END };
+    return authorize && authorize.origin !== upstream.origin ? null : { issuer, internalBase, token, jwks, authorize, clientId, clientSecret, ownerSub, algorithm, appName, tokenAuth, generation, origin: requestOrigin, redirectUri: requestOrigin + END };
   } catch {
     return null;
   }
@@ -1100,13 +1100,14 @@ function redirect(location, { transaction = null, session = null, headers = {} }
   let h = new Headers({ ...headers, Location: location, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" });
   return transaction !== null && h.append("Set-Cookie", transaction), session !== null && h.append("Set-Cookie", session), new Response(null, { status: 303, headers: h });
 }
-async function handleOIDC(request, env, { security: security2, createSession: createSession2 }) {
-  let url = new URL(request.url), config = oidcSettings(env, url.origin), close = stateCookie("", 0), deny = () => redirect("/?sso=unavailable", { transaction: close, headers: security2 });
+async function handleOIDC(request, env, { security: security2, createSession: createSession2, generation }) {
+  let url = new URL(request.url), config = oidcSettings(env, url.origin, generation), close = stateCookie("", 0), deny = () => redirect("/?sso=unavailable", { transaction: close, headers: security2 });
   if (!config || request.method !== "GET") return deny();
+  let stateKey = (state) => digest(config.generation ? `${config.generation}:${state}` : state);
   try {
     if (url.pathname === "/auth/oidc/start") {
       if (!await allowLoginAttempt(request, env, "oidc")) return deny();
-      let provider2 = await discover(config), state2 = random(), nonce = random(), verifier = random(), stamp = now(), stateDigest = await digest(state2);
+      let provider2 = await discover(config), state2 = random(), nonce = random(), verifier = random(), stamp = now(), stateDigest = await stateKey(state2);
       await env.DB.batch([
         env.DB.prepare("DELETE FROM oidc_transactions WHERE expires_at<=?").bind(stamp),
         env.DB.prepare("INSERT INTO oidc_transactions (state_digest,verifier,nonce,origin,expires_at) VALUES (?,?,?,?,?)").bind(stateDigest, verifier, nonce, url.origin, stamp + 300)
@@ -1116,7 +1117,7 @@ async function handleOIDC(request, env, { security: security2, createSession: cr
     }
     let query = url.searchParams, state = query.get("state"), code = query.get("code");
     if (!opaque.test(state || "") || getState(request) !== state || query.getAll("state").length !== 1 || query.getAll("code").length !== 1 || !code || code.length > 2048 || query.has("error") || query.has("iss") && (query.getAll("iss").length !== 1 || query.get("iss") !== config.issuer)) return deny();
-    let flow = await env.DB.prepare("DELETE FROM oidc_transactions WHERE state_digest=? AND origin=? AND expires_at>? RETURNING verifier,nonce").bind(await digest(state), url.origin, now()).first();
+    let flow = await env.DB.prepare("DELETE FROM oidc_transactions WHERE state_digest=? AND origin=? AND expires_at>? RETURNING verifier,nonce").bind(await stateKey(state), url.origin, now()).first();
     if (!flow) return deny();
     let provider = await discover(config), headers = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, form = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: config.redirectUri, code_verifier: flow.verifier });
     if (config.tokenAuth === "client_secret_basic") {
@@ -1135,8 +1136,63 @@ async function handleOIDC(request, env, { security: security2, createSession: cr
   }
 }
 
+// src/runtime-settings.mjs
+var settingKeys = Object.freeze([
+  "OIDC_ISSUER",
+  "OIDC_INTERNAL_BASE",
+  "OIDC_CLIENT_ID",
+  "OIDC_CLIENT_SECRET",
+  "OIDC_OWNER_SUB",
+  "OIDC_LABEL",
+  "OIDC_AUTHORIZATION_ENDPOINT",
+  "OIDC_TOKEN_ENDPOINT",
+  "OIDC_JWKS_URI",
+  "PASSWORD_LOGIN_MODE",
+  "PASSWORD_LOGIN_QUERY_PARAM",
+  "PASSWORD_URL_LOGIN_ENABLED",
+  "PASSWORD_URL_LOGIN_QUERY_PARAM"
+]), oidcKeys = settingKeys.filter((k) => k.startsWith("OIDC_")), urls = /* @__PURE__ */ new Set(["OIDC_ISSUER", "OIDC_INTERNAL_BASE", "OIDC_AUTHORIZATION_ENDPOINT", "OIDC_TOKEN_ENDPOINT", "OIDC_JWKS_URI"]), secret = "OIDC_CLIENT_SECRET", blockedText = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u, modes = ["visible", "emergency", "off"], queryName = /^[A-Za-z0-9_-]{1,64}$/;
+async function readSettings(db) {
+  let row = await db.prepare("SELECT revision,oidc_generation,overrides FROM runtime_settings WHERE id=1").first();
+  return { revision: row.revision, generation: row.oidc_generation, overrides: JSON.parse(row.overrides) };
+}
+function effectiveEnv(env, settings) {
+  let merged = { ...env };
+  for (let key of settingKeys) Object.hasOwn(settings.overrides, key) && (merged[key] = settings.overrides[key]);
+  return merged;
+}
+function describeSettings(env, settings, effective) {
+  let fields = Object.fromEntries(settingKeys.map((key) => {
+    let source = Object.hasOwn(settings.overrides, key) ? "page" : "env";
+    return key === secret ? [key, { source, configured: !!env[key] }] : [key, { source, value: effective[key] ?? env[key] ?? "" }];
+  }));
+  return { revision: settings.revision, fields };
+}
+function changeSettings(env, overrides, changes, fail2) {
+  (!changes || typeof changes != "object" || Array.isArray(changes) || Object.keys(changes).length === 0) && fail2(422, "\u8BF7\u9009\u62E9\u8981\u4FDD\u5B58\u7684\u8BBE\u7F6E\u3002");
+  let next = { ...overrides };
+  for (let [key, value] of Object.entries(changes)) {
+    if (settingKeys.includes(key) || fail2(422, "\u5305\u542B\u4E0D\u652F\u6301\u7684\u8BBE\u7F6E\u3002"), value === null) {
+      delete next[key];
+      continue;
+    }
+    if ((typeof value != "string" || value.length >= 4096 || blockedText.test(value)) && fail2(422, `${key} \u683C\u5F0F\u65E0\u6548\u3002`), urls.has(key) && value !== "") {
+      let parsed = URL.canParse(value) ? new URL(value) : null;
+      (!/^https:\/\//i.test(value) || !parsed || parsed.protocol !== "https:" || /[?#\s\\]/u.test(value) || parsed.username || parsed.password) && fail2(422, `${key} \u5FC5\u987B\u662F\u5B8C\u6574\u7684 HTTPS \u5730\u5740\uFF0C\u4E0D\u80FD\u5305\u542B\u8D26\u53F7\u3001\u5BC6\u7801\u3001\u67E5\u8BE2\u53C2\u6570\u6216\u7247\u6BB5\u3002`), key === "OIDC_ISSUER" && (value !== parsed.origin + (parsed.pathname === "/" ? "" : parsed.pathname) || value.endsWith("/") || env.OIDC_CASDOOR_APP && parsed.pathname !== "/") && fail2(422, "OIDC_ISSUER \u5FC5\u987B\u4E0E\u7B7E\u53D1\u65B9\u5B8C\u5168\u4E00\u81F4\uFF0C\u672B\u5C3E\u4E0D\u52A0 /\uFF1BCasdoor \u5E94\u7528\u4F7F\u7528\u57DF\u540D\u6839\u5730\u5740\u3002");
+    }
+    key === "OIDC_OWNER_SUB" && value !== "" && (!/^[\x20-\x7e]{1,255}$/u.test(value) || value.trim() !== value) && fail2(422, "OIDC_OWNER_SUB \u6700\u591A 255 \u4E2A ASCII \u5B57\u7B26\uFF0C\u9996\u5C3E\u4E0D\u80FD\u6709\u7A7A\u683C\u3002"), key === "OIDC_LABEL" && value.length > 48 && fail2(422, "OIDC_LABEL \u6700\u591A 48 \u4E2A\u5B57\u7B26\u3002"), key === "PASSWORD_LOGIN_MODE" && !modes.includes(value) && fail2(422, "\u8BF7\u9009\u62E9\u6709\u6548\u7684\u5BC6\u7801\u767B\u5F55\u6A21\u5F0F\u3002"), key === "PASSWORD_URL_LOGIN_ENABLED" && !["true", "false"].includes(value) && fail2(422, "\u8BF7\u9009\u62E9\u662F\u5426\u5F00\u542F\u7F51\u5740\u76F4\u767B\u3002"), key.endsWith("_QUERY_PARAM") && !queryName.test(value) && fail2(422, `${key} \u987B\u4E3A 1 \u81F3 64 \u4E2A\u82F1\u6587\u5B57\u6BCD\u3001\u6570\u5B57\u3001\u4E0B\u5212\u7EBF\u6216\u8FDE\u5B57\u7B26\u3002`), next[key] = value;
+  }
+  let changed = settingKeys.filter((k) => next[k] !== overrides[k]), config = effectiveEnv(env, { overrides: next }), issuer = config.OIDC_ISSUER, authorize = config.OIDC_AUTHORIZATION_ENDPOINT;
+  changed.some((k) => ["OIDC_ISSUER", "OIDC_AUTHORIZATION_ENDPOINT"].includes(k)) && issuer && authorize && URL.canParse(issuer) && URL.canParse(authorize) && new URL(issuer).origin !== new URL(authorize).origin && (next.OIDC_AUTHORIZATION_ENDPOINT || next.OIDC_ISSUER) && fail2(422, "OIDC_AUTHORIZATION_ENDPOINT \u5FC5\u987B\u4E0E OIDC_ISSUER \u540C\u6E90\u3002");
+  let formParam = config.PASSWORD_LOGIN_QUERY_PARAM, urlParam = next.PASSWORD_URL_LOGIN_QUERY_PARAM;
+  return changed.some((k) => k.endsWith("_QUERY_PARAM")) && urlParam && (urlParam === "sso" || urlParam === (queryName.test(formParam ?? "") ? formParam : "login")) && fail2(422, "\u7F51\u5740\u76F4\u767B\u53C2\u6570\u4E0D\u80FD\u662F sso\uFF0C\u4E5F\u4E0D\u80FD\u4E0E\u5BC6\u7801\u8868\u5355\u53C2\u6570\u76F8\u540C\u3002"), { next, changed };
+}
+async function saveSettings(db, settings, next, bumpOIDC) {
+  return db.prepare("UPDATE runtime_settings SET overrides=?,revision=revision+1,oidc_generation=oidc_generation+? WHERE id=1 AND revision=?").bind(JSON.stringify(next), +bumpOIDC, settings.revision).run();
+}
+
 // src/worker.mjs
-var encoder3 = new TextEncoder(), SESSION = "__Host-waymark", MAX_AGE = 43200, MAX_BOOKMARKS = 1e3, MAX_CATALOG_BYTES = 45e4, storedBytes = "length(CAST(title||url||description||group_name||tags_json||visibility||card_size||private_note||alternate_json AS BLOB))", uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, seedId = /^seed-[a-z]+$/, adminVerifier = /^[a-f\d]{32}\.[a-f\d]{64}$/, security = {
+var oidcGeneration = /* @__PURE__ */ Symbol("oidcGeneration"), encoder3 = new TextEncoder(), SESSION = "__Host-waymark", MAX_AGE = 43200, MAX_BOOKMARKS = 1e3, MAX_CATALOG_BYTES = 45e4, storedBytes = "length(CAST(title||url||description||group_name||tags_json||visibility||card_size||private_note||alternate_json AS BLOB))", uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, seedId = /^seed-[a-z]+$/, adminVerifier = /^[a-f\d]{32}\.[a-f\d]{64}$/, security = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
@@ -1162,7 +1218,7 @@ function equals(left, right) {
   for (let i = 0; i < left.length; i++) diff |= left[i] ^ (right[i] ?? 0);
   return diff === 0;
 }
-var epoch2 = () => Math.floor(Date.now() / 1e3), cookie = (secret, age) => `${SESSION}=${secret}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`, oidcConfigDigest = async (config) => asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}`)), queryParam = (value, fallback) => typeof value == "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : fallback, passwordFormParam = (env) => queryParam(env.PASSWORD_LOGIN_QUERY_PARAM, "login");
+var epoch2 = () => Math.floor(Date.now() / 1e3), cookie = (secret2, age) => `${SESSION}=${secret2}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`, oidcConfigDigest = async (config) => asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}${config.generation ? `:page:${config.generation}` : ""}`)), queryParam = (value, fallback) => typeof value == "string" && queryName.test(value) ? value : fallback, passwordFormParam = (env) => queryParam(env.PASSWORD_LOGIN_QUERY_PARAM, "login");
 function passwordURLParam(env) {
   let form = passwordFormParam(env), fallback = form === "key" ? "password" : "key", param = queryParam(env.PASSWORD_URL_LOGIN_QUERY_PARAM, fallback);
   return param === form || param === "sso" ? fallback : param;
@@ -1171,14 +1227,15 @@ function loginLabel(env) {
   let v = typeof env.OIDC_LABEL == "string" ? env.OIDC_LABEL.trim() : "";
   return v && v.length <= 48 && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v) ? v : "SSO \u767B\u5F55";
 }
+var requestedMode = (env) => modes.includes(env.PASSWORD_LOGIN_MODE) ? env.PASSWORD_LOGIN_MODE : env.PASSWORD_LOGIN_DISABLED === "true" ? "off" : "visible";
 async function loginOptions(env, url) {
-  let sso = oidcSettings(env, url.origin), configured = adminVerifier.test(env.ADMIN_VERIFIER ?? ""), requested = env.PASSWORD_LOGIN_MODE, mode = ["visible", "emergency", "off"].includes(requested) ? requested : env.PASSWORD_LOGIN_DISABLED === "true" ? "off" : "visible", effective = "visible";
+  let sso = oidcSettings(env, url.origin, env[oidcGeneration]), configured = adminVerifier.test(env.ADMIN_VERIFIER ?? ""), mode = requestedMode(env), effective = "visible";
   if (configured && mode !== "visible" && sso) {
     let digest2 = await oidcConfigDigest(sso);
     await env.DB.prepare("SELECT 1 FROM oidc_verified_origins WHERE configuration_digest=?").bind(digest2).first() && (effective = mode);
   }
   let passwordSession = configured && effective !== "off", password = passwordSession && (effective === "visible" || url.searchParams.get(passwordFormParam(env)) === "password"), passwordURL = passwordSession && env.PASSWORD_URL_LOGIN_ENABLED === "true";
-  return { sso, password, passwordSession, passwordURL, label: loginLabel(env) };
+  return { sso, password, passwordSession, passwordURL, effectiveMode: effective, label: loginLabel(env) };
 }
 async function sessionDigest(request, env, options = null, optionsForRevocation = !1) {
   let match = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)__Host-waymark=(s\.)?([a-f\d]{64})(?:;|$)/);
@@ -1191,8 +1248,17 @@ async function sessionDigest(request, env, options = null, optionsForRevocation 
   return !adminVerifier.test(env.ADMIN_VERIFIER ?? "") || !optionsForRevocation && !(options ?? await loginOptions(env, url)).passwordSession ? null : asHex(await sha(`${env.ADMIN_VERIFIER}:${url.host}:${match[2]}`));
 }
 async function createSession(env, url, config = null) {
-  let token = randomHex(32), stamp = epoch2(), digest2 = asHex(await sha(config ? `oidc:${oidcIdentityKey(config)}:${url.host}:${token}` : `${env.ADMIN_VERIFIER}:${url.host}:${token}`)), statements = [env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(stamp), env.DB.prepare("INSERT INTO sessions (digest,expires_at) VALUES (?,?)").bind(digest2, stamp + MAX_AGE)];
-  return config && statements.push(env.DB.prepare("INSERT INTO oidc_verified_origins (configuration_digest,verified_at) VALUES (?,?) ON CONFLICT(configuration_digest) DO UPDATE SET verified_at=excluded.verified_at").bind(await oidcConfigDigest(config), stamp)), await env.DB.batch(statements), cookie(config ? `s.${token}` : token, MAX_AGE);
+  let token = randomHex(32), stamp = epoch2(), digest2 = asHex(await sha(config ? `oidc:${oidcIdentityKey(config)}:${url.host}:${token}` : `${env.ADMIN_VERIFIER}:${url.host}:${token}`)), statements = [env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(stamp)];
+  if (config) {
+    let current = "WHERE (SELECT oidc_generation FROM runtime_settings WHERE id=1)=?";
+    statements.push(
+      env.DB.prepare(`INSERT INTO sessions (digest,expires_at) SELECT ?,? ${current}`).bind(digest2, stamp + MAX_AGE, config.generation),
+      env.DB.prepare(`INSERT INTO oidc_verified_origins (configuration_digest,verified_at) SELECT ?,? ${current} ON CONFLICT(configuration_digest) DO UPDATE SET verified_at=excluded.verified_at`).bind(await oidcConfigDigest(config), stamp, config.generation)
+    );
+  } else statements.push(env.DB.prepare("INSERT INTO sessions (digest,expires_at) VALUES (?,?)").bind(digest2, stamp + MAX_AGE));
+  let [, created] = await env.DB.batch(statements);
+  if (!created.meta.changes) throw new Error("SSO settings changed during sign-in");
+  return cookie(config ? `s.${token}` : token, MAX_AGE);
 }
 async function authenticated(request, env, options = null) {
   let digest2 = await sessionDigest(request, env, options);
@@ -1238,7 +1304,7 @@ function validate(body) {
   (note.length > 1200 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(note)) && fail(422, "\u79C1\u5BC6\u5907\u6CE8\u65E0\u6548\uFF0C\u6700\u591A 1200 \u4E2A\u5B57\u7B26\u3002");
   let variants = body.alternates ?? [];
   (!Array.isArray(variants) || variants.length > 3) && fail(422, "\u6BCF\u5F20\u5361\u6700\u591A\u6709 3 \u4E2A\u5907\u7528\u7F51\u5740\u3002");
-  let modes = /* @__PURE__ */ new Set(), alternates = variants.map((a) => ((!a || typeof a != "object" || !["home", "vpn", "other"].includes(a.mode) || modes.has(a.mode)) && fail(422, "\u5907\u7528\u7F51\u5740\u7C7B\u578B\u4E0D\u80FD\u91CD\u590D\u3002"), modes.add(a.mode), { mode: a.mode, label: field(a.label, "\u5907\u7528\u7F51\u5740\u540D\u79F0", 32, !0), url: parseURL(a.url) }));
+  let modes2 = /* @__PURE__ */ new Set(), alternates = variants.map((a) => ((!a || typeof a != "object" || !["home", "vpn", "other"].includes(a.mode) || modes2.has(a.mode)) && fail(422, "\u5907\u7528\u7F51\u5740\u7C7B\u578B\u4E0D\u80FD\u91CD\u590D\u3002"), modes2.add(a.mode), { mode: a.mode, label: field(a.label, "\u5907\u7528\u7F51\u5740\u540D\u79F0", 32, !0), url: parseURL(a.url) }));
   return [title, normalizedURL, description, group, JSON.stringify([...tagMap.values()]), body.visibility, +body.pinned, size, note, JSON.stringify(alternates)];
 }
 function parseURL(input) {
@@ -1305,9 +1371,28 @@ async function move(request, env) {
   placed AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY seq)*10 AS pos FROM stack WHERE EXISTS(SELECT 1 FROM candidate) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM candidates WHERE id=?3)))
   UPDATE bookmarks SET group_name=?2,display_order=(SELECT pos FROM placed WHERE placed.id=bookmarks.id),updated_at=?4 WHERE id IN (SELECT id FROM placed)`).bind(id, group, beforeId, epoch2()).run()).meta.changes || fail(409, "\u4F4D\u7F6E\u5DF2\u53D8\u5316\u6216\u7F6E\u9876\u72B6\u6001\u4E0D\u540C\uFF0C\u8BF7\u5237\u65B0\u540E\u518D\u8BD5\u3002"), json({ id });
 }
-async function api(request, env, url) {
+async function adminSettings(request, env, url, settings) {
+  if (await loginRequired(request, env), request.method === "GET") {
+    let options = await loginOptions(env, url);
+    return json({ ...describeSettings(env, settings, {
+      OIDC_LABEL: options.label,
+      PASSWORD_LOGIN_MODE: requestedMode(env),
+      PASSWORD_LOGIN_QUERY_PARAM: passwordFormParam(env),
+      PASSWORD_URL_LOGIN_ENABLED: env.PASSWORD_URL_LOGIN_ENABLED === "true" ? "true" : "false",
+      PASSWORD_URL_LOGIN_QUERY_PARAM: passwordURLParam(env)
+    }), effectivePasswordMode: options.effectiveMode });
+  }
+  let { revision, changes } = await readJSON(request, 65536);
+  revision !== settings.revision && fail(409, "\u8BBE\u7F6E\u5DF2\u88AB\u5176\u4ED6\u7A97\u53E3\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u540E\u518D\u8BD5\u3002");
+  let { next, changed } = changeSettings(env, settings.overrides, changes, fail);
+  if (!changed.length) return json({ saved: !0, reverify: !1 });
+  let bumpOIDC = changed.some((k) => oidcKeys.includes(k));
+  return !adminVerifier.test(env.ADMIN_VERIFIER ?? "") && changed.some((k) => oidcKeys.includes(k) && k !== "OIDC_LABEL") && fail(422, "\u4FEE\u6539\u5355\u70B9\u767B\u5F55\u524D\uFF0C\u8BF7\u5148\u5728 Worker \u4E2D\u8BBE\u7F6E ADMIN_VERIFIER\uFF0C\u4FDD\u7559\u7BA1\u7406\u5BC6\u7801\u4F5C\u4E3A\u6062\u590D\u5165\u53E3\u3002"), (await saveSettings(env.DB, settings, next, bumpOIDC)).meta.changes || fail(409, "\u8BBE\u7F6E\u5DF2\u88AB\u5176\u4ED6\u7A97\u53E3\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u540E\u518D\u8BD5\u3002"), json({ saved: !0, reverify: bumpOIDC });
+}
+async function api(request, env, url, settings) {
   let { method } = request, path = url.pathname;
-  if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path === "/api/login" && method === "POST") {
+  if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path === "/api/admin/settings" && ["GET", "PUT"].includes(method)) return adminSettings(request, env, url, settings);
+  if (path === "/api/login" && method === "POST") {
     let options = await loginOptions(env, url);
     if (!options.password && !options.passwordURL && fail(options.sso ? 403 : 503, options.sso ? "\u5F53\u524D\u6CA1\u6709\u542F\u7528\u8FD9\u4E2A\u5BC6\u7801\u767B\u5F55\u5165\u53E3\u3002" : "\u767B\u5F55\u8FD8\u672A\u914D\u7F6E\u3002"), !await allowLoginAttempt(request, env, "password")) return json({ error: "\u5C1D\u8BD5\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002" }, 429, { "Retry-After": "60" });
     let { password, fromURL } = await readJSON(request);
@@ -1355,9 +1440,12 @@ async function api(request, env, url) {
 var worker_default = {
   async fetch(request, env) {
     try {
-      let url = new URL(request.url);
-      if (["/auth/oidc/start", "/auth/oidc/callback"].includes(url.pathname)) return await handleOIDC(request, env, { security, createSession: (config) => createSession(env, url, config) });
-      if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return await api(request, env, url);
+      let url = new URL(request.url), oidcRoute = ["/auth/oidc/start", "/auth/oidc/callback"].includes(url.pathname), apiRoute = url.pathname === "/api" || url.pathname.startsWith("/api/");
+      if (oidcRoute || apiRoute || url.pathname === "/" && request.method === "GET" && url.search) {
+        let settings = await readSettings(env.DB);
+        if (env = effectiveEnv(env, settings), env[oidcGeneration] = settings.generation, oidcRoute) return await handleOIDC(request, env, { security, generation: settings.generation, createSession: (config) => createSession(env, url, config) });
+        if (apiRoute) return await api(request, env, url, settings);
+      }
       let param = passwordURLParam(env), credentialLanding = request.method === "GET" && url.pathname === "/" && url.searchParams.has(param);
       if (credentialLanding) {
         url.searchParams.delete(param);
@@ -1409,6 +1497,7 @@ placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
+const runtimeDialog=$('#runtime-dialog'),runtimeForm=$('#runtime-form'),runtimeFields=$('#runtime-fields');
 const networkNames={home:'\u5BB6\u4E2D / \u5185\u7F51',vpn:'VPN',other:'\u5176\u4ED6'};
 let network='primary', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
 const addressFields=$('#alt-fields');
@@ -1459,7 +1548,7 @@ async function api(path,opts={}) {
 function clearPrivate(){
   version++; state.auth=false; state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
-  for(const d of [editDialog,toolsDialog,moveDialog,addressDialog])if(d.open)d.close();
+  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog])if(d.open)d.close();
   editForm.reset(); editing=null; moving=null; orderMode=false; network='primary'; resetImport(true); $('#address-list').replaceChildren();render();
 }
 async function load(){
@@ -1613,7 +1702,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button:not(.tag)
 let toastTimer;
 function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;t.textContent='';},3000);}
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
-for(const d of [loginDialog,editDialog,toolsDialog,moveDialog,addressDialog,appearanceDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
+for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
 editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());
@@ -1701,6 +1790,77 @@ moveForm.addEventListener('submit',async e=>{
 });
 function stopOrder(){orderMode=false;dragId=null;render();}
 $('#order-done').addEventListener('click',stopOrder);
+const runtimeLabels={
+  OIDC_ISSUER:'\u516C\u5F00\u7B7E\u53D1\u65B9',OIDC_INTERNAL_BASE:'Worker \u8BBF\u95EE\u7684\u57FA\u5740',OIDC_CLIENT_ID:'\u5BA2\u6237\u7AEF ID',OIDC_CLIENT_SECRET:'\u5BA2\u6237\u7AEF\u5BC6\u94A5',OIDC_OWNER_SUB:'\u7BA1\u7406\u5458\u7528\u6237 ID\uFF08sub\uFF09',OIDC_LABEL:'SSO \u6309\u94AE\u6587\u5B57',
+  OIDC_AUTHORIZATION_ENDPOINT:'\u5907\u7528\u6388\u6743\u7AEF\u70B9',OIDC_TOKEN_ENDPOINT:'\u5907\u7528 Token \u7AEF\u70B9',OIDC_JWKS_URI:'\u5907\u7528 JWKS \u7AEF\u70B9',
+  PASSWORD_LOGIN_MODE:'\u5BC6\u7801\u8868\u5355\u6A21\u5F0F',PASSWORD_LOGIN_QUERY_PARAM:'\u7D27\u6025\u8868\u5355\u53C2\u6570\u540D',PASSWORD_URL_LOGIN_ENABLED:'\u5E26\u5BC6\u7801\u7684\u7F51\u5740\u76F4\u767B',PASSWORD_URL_LOGIN_QUERY_PARAM:'\u7F51\u5740\u76F4\u767B\u53C2\u6570\u540D'
+};
+const modeLabels={visible:'\u59CB\u7EC8\u663E\u793A',emergency:'\u4EC5\u7D27\u6025\u5165\u53E3\u663E\u793A',off:'\u5173\u95ED'};
+const runtimeChoices={PASSWORD_LOGIN_MODE:modeLabels,PASSWORD_URL_LOGIN_ENABLED:{false:'\u5173\u95ED',true:'\u5F00\u542F'}};
+let runtimeRevision,runtimeLoad=0;
+const runtimeSave=runtimeForm.querySelector('[type=submit]');
+const runtimeStatus=$('#runtime-status');
+function selectFrom(choices,value){
+  const select=el('select');
+  for(const [key,label] of Object.entries(choices)){const option=el('option','',label);option.value=key;select.append(option);}
+  select.value=value;return select;
+}
+function renderRuntime({revision,fields,effectivePasswordMode}){
+  runtimeRevision=revision;
+  runtimeStatus.textContent=\`\u5F53\u524D\u5BC6\u7801\u8868\u5355\uFF1A\${modeLabels[effectivePasswordMode]}\u3002\`;
+  for(const [title,prefix,help] of [
+    ['\u5355\u70B9\u767B\u5F55','OIDC_', '\u5730\u5740\u987B\u4F7F\u7528 HTTPS\u3002\u5907\u7528\u7AEF\u70B9\u4EC5\u5728\u53D1\u73B0\u8BF7\u6C42\u5931\u8D25\u65F6\u4F7F\u7528\uFF1B\u53EA\u586B\u4F60\u4FE1\u4EFB\u7684\u670D\u52A1\u5730\u5740\u3002\u5BC6\u94A5\u4FDD\u5B58\u540E\u4E0D\u4F1A\u56DE\u663E\u3002\u4FEE\u6539 SSO \u65F6\u8BF7\u4FDD\u7559 Worker \u7684\u7BA1\u7406\u5BC6\u7801\u6821\u9A8C\u503C\u3002'],
+    ['\u5BC6\u7801\u767B\u5F55','PASSWORD_', '\u7F51\u5740\u76F4\u767B\u9ED8\u8BA4\u5173\u95ED\u3002\u6253\u5F00\u540E\uFF0C\u5BC6\u7801\u4ECD\u53EF\u80FD\u7559\u5728\u9996\u6B21\u8BF7\u6C42\u7684\u670D\u52A1\u5668\u6216\u4EE3\u7406\u8BB0\u5F55\u4E2D\u3002\u7BA1\u7406\u5BC6\u7801\u6821\u9A8C\u503C\u53EA\u80FD\u5728 Worker \u4E2D\u66F4\u6539\u3002']
+  ]){
+    const group=el('fieldset','runtime-group');group.append(el('legend','',title),el('p','hint',help));
+    for(const [key,label] of Object.entries(runtimeLabels).filter(([key])=>key.startsWith(prefix))){
+      const current=fields[key],secret=key==='OIDC_CLIENT_SECRET',row=el('div','runtime-row');
+      row.dataset.key=key;
+      const value=el('span','runtime-value',secret?(current.configured?'\u5DF2\u8BBE\u7F6E':'\u672A\u8BBE\u7F6E'):(runtimeChoices[key]?.[current.value]??(current.value||'\u672A\u8BBE\u7F6E')));
+      const summary=el('div','runtime-label');summary.append(el('strong','',label),el('small','',current.source==='page'?'\u9875\u9762\u8BBE\u7F6E':'\u73AF\u5883\u9ED8\u8BA4'),value);
+      const action=selectFrom({keep:'\u4E0D\u66F4\u6539',set:secret?'\u66FF\u6362\u5BC6\u94A5':'\u8BBE\u4E3A\u9875\u9762\u503C',...(secret?{clear:'\u6E05\u7A7A\u5BC6\u94A5\u5E76\u505C\u7528 SSO'}:{}),...(current.source==='page'?{env:'\u6539\u7528\u73AF\u5883\u9ED8\u8BA4'}:{})},'keep');
+      action.dataset.action='';action.setAttribute('aria-label',\`\${label}\u64CD\u4F5C\`);
+      const input=runtimeChoices[key]?selectFrom(runtimeChoices[key],current.value):el('input');
+      input.dataset.value='';input.setAttribute('aria-label',\`\${label}\u65B0\u503C\`);
+      if(!runtimeChoices[key]){
+        input.type=secret?'password':/ISSUER|BASE|ENDPOINT|URI/.test(key)?'url':'text';
+        input.maxLength=4095;input.spellcheck=false;input.autocomplete=secret?'new-password':'off';
+        if(!secret)input.value=current.value;
+      }
+      input.hidden=true;input.disabled=true;
+      action.addEventListener('change',()=>{
+        const show=action.value==='set';input.hidden=!show;input.disabled=!show;input.required=show&&secret;
+        if(secret&&!show)input.value='';
+        runtimeSave.disabled=![...runtimeFields.querySelectorAll('[data-action]')].some(item=>item.value!=='keep');
+      });
+      row.append(summary,action,input);group.append(row);
+    }
+    runtimeFields.append(group);
+  }
+}
+$('#runtime-settings-open').addEventListener('click',async()=>{
+  toolsDialog.close();error(runtimeForm);runtimeFields.inert=false;runtimeFields.replaceChildren();runtimeStatus.textContent='\u6B63\u5728\u8BFB\u53D6\u8BBE\u7F6E\u2026';runtimeSave.disabled=true;
+  const id=++runtimeLoad;runtimeDialog.showModal();
+  try{const data=await api('admin/settings');if(runtimeDialog.open&&id===runtimeLoad)renderRuntime(data);}
+  catch(e){if(runtimeDialog.open&&id===runtimeLoad){runtimeStatus.textContent='';error(runtimeForm,e.message);}}
+});
+runtimeDialog.addEventListener('close',()=>{if(!runtimeDialog.open){runtimeLoad++;runtimeFields.replaceChildren();}});
+runtimeForm.addEventListener('submit',async e=>{
+  e.preventDefault();if(runtimeSave.disabled)return;
+  const changes={};
+  for(const row of runtimeFields.querySelectorAll('[data-key]')){
+    const action=row.querySelector('[data-action]').value;
+    if(action!=='keep')changes[row.dataset.key]=action==='env'?null:action==='clear'?'':row.querySelector('[data-value]').value;
+  }
+  runtimeSave.disabled=true;runtimeFields.inert=true;error(runtimeForm);const id=runtimeLoad;
+  try{
+    const result=await api('admin/settings',{method:'PUT',body:{revision:runtimeRevision,changes}});
+    if(runtimeDialog.open&&id===runtimeLoad)runtimeDialog.close();
+    await load();broadcast?.postMessage('changed');
+    say(result.reverify?'\u5DF2\u4FDD\u5B58\u3002\u8BF7\u91CD\u65B0\u5B8C\u6210\u4E00\u6B21 SSO \u767B\u5F55\u9A8C\u8BC1\u3002':'\u5DF2\u4FDD\u5B58\u767B\u5F55\u8BBE\u7F6E\u3002');
+  }catch(e){if(runtimeDialog.open&&id===runtimeLoad){error(runtimeForm,e.message);runtimeFields.inert=false;runtimeSave.disabled=false;}}
+});
+
 $('#start-order').addEventListener('click',()=>{toolsDialog.close();orderMode=true;state.view='all';state.group=null;state.tag=null;search.value='';activeIndex=-1;render();});
 $('#tools-toggle').addEventListener('click',()=>{error(toolsDialog);$('#address-choice').value=network;toolsDialog.showModal();});
 $('#address-choice').addEventListener('change',e=>{network=e.target.value;render();});
@@ -1755,7 +1915,7 @@ async function start(){
   await load();
 }
 start();
-`, "text/javascript; charset=utf-8", '"7d1e5cb69203793c3ca36191e5b1addd7b6b891064ff96fef4fa7b2fa1f24ac7"'], "/github-mark.svg": ['<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>', "image/svg+xml; charset=utf-8", '"7421820090b50ac79d7c2bf7c951a433d7098a8a9c474809207bdd45f62d9d46"'], "/icon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#294f3d"/><path fill="#ddec9e" d="m20 6 3.65 10.35L34 20l-10.35 3.65L20 34l-3.65-10.35L6 20l10.35-3.65z"/><circle cx="20" cy="20" r="2" fill="#294f3d"/></svg>
+`, "text/javascript; charset=utf-8", '"7d4cb5b6dde6a7061d2b1a799000b336ab5f35bca183ade99c90b062fa9fc183"'], "/github-mark.svg": ['<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>', "image/svg+xml; charset=utf-8", '"7421820090b50ac79d7c2bf7c951a433d7098a8a9c474809207bdd45f62d9d46"'], "/icon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#294f3d"/><path fill="#ddec9e" d="m20 6 3.65 10.35L34 20l-10.35 3.65L20 34l-3.65-10.35L6 20l10.35-3.65z"/><circle cx="20" cy="20" r="2" fill="#294f3d"/></svg>
 `, "image/svg+xml; charset=utf-8", '"e787a4f2e449d19594abf90c671bb724bf3db137a66fc0317d8066065579bc67"'], "/index.html": [`<!doctype html>
 <html lang="zh-CN" data-theme-pack="forest" data-theme="auto">
 <head>
@@ -1846,12 +2006,23 @@ start();
 </dialog>
 <dialog id="tools-dialog" aria-labelledby="tools-title">
   <div class="form"><header class="dialog-head"><div><div class="section-label">\u4E66\u7B7E\u7BA1\u7406</div><h2 id="tools-title">\u7BA1\u7406\u76EE\u5F55</h2></div><button class="iconbutton close" type="button" aria-label="\u5173\u95ED">\xD7</button></header>
+    <button id="runtime-settings-open" class="button quiet" type="button">\u767B\u5F55\u4E0E SSO \u8BBE\u7F6E</button>
     <button id="start-order" class="button quiet" type="button">\u5F00\u59CB\u6392\u5E8F</button>
     <div id="address-setting" class="tool-section"><h3>\u672C\u6B21\u8BBF\u95EE\u7684\u6253\u5F00\u65B9\u5F0F</h3><label>\u9ED8\u8BA4\u5730\u5740\u7C7B\u578B<select id="address-choice"><option value="primary">\u4E3B\u5730\u5740</option><option value="home">\u5BB6\u4E2D / \u5185\u7F51</option><option value="vpn">VPN</option><option value="other">\u5176\u4ED6</option></select></label><p class="hint">\u4EC5\u5F71\u54CD\u8FD9\u4E00\u6B21\u6253\u5F00\u7684\u9875\u9762\u3002\u4E66\u7B7E\u6CA1\u6709\u5339\u914D\u7684\u5907\u7528\u7F51\u5740\u65F6\u4ECD\u6253\u5F00\u4E3B\u5730\u5740\u3002</p></div>
     <div class="tool-section"><h3>\u5206\u4EAB\u548C\u5907\u4EFD</h3><p class="hint">\u516C\u5F00\u5206\u4EAB\u53EA\u542B\u516C\u5F00\u4E66\u7B7E\uFF0C\u4E0D\u542B\u79C1\u5BC6\u5907\u6CE8\u548C\u5907\u7528\u7F51\u5740\u3002</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">\u5BFC\u51FA\u516C\u5F00\u4E66\u7B7E</button><button id="export-owner" class="button quiet" type="button">\u4E0B\u8F7D\u5B8C\u6574\u5907\u4EFD</button></div></div>
     <div class="tool-section"><h3>\u5BFC\u5165\u8DEF\u6807 JSON</h3><label>\u9009\u62E9\u5907\u4EFD\u6587\u4EF6<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" class="motion-switch" role="switch" id="import-public">\u4FDD\u7559\u6587\u4EF6\u4E2D\u7684\u516C\u5F00\u6807\u8BB0</label><p class="hint">\u9ED8\u8BA4\u5BFC\u5165\u4E3A\u79C1\u5BC6\u3002\u91CD\u590D\u7F51\u5740\u4F1A\u8DF3\u8FC7\uFF0C\u4E0D\u8986\u76D6\u73B0\u6709\u4E66\u7B7E\u3002\u5148\u9884\u89C8\uFF0C\u518D\u5199\u5165\u3002</p><button type="button" class="button quiet" id="import-preview">\u9884\u89C8\u5BFC\u5165</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>\u786E\u8BA4\u5BFC\u5165</button></div>
     <p class="error" role="alert" hidden></p>
   </div>
+</dialog>
+<dialog id="runtime-dialog" aria-labelledby="runtime-title">
+  <form class="form" id="runtime-form" autocomplete="off">
+    <header class="dialog-head"><div><div class="section-label">\u7AD9\u70B9\u7BA1\u7406</div><h2 id="runtime-title">\u767B\u5F55\u4E0E SSO \u8BBE\u7F6E</h2></div><button class="iconbutton close" type="button" aria-label="\u5173\u95ED">\xD7</button></header>
+    <p class="hint">\u9875\u9762\u8BBE\u7F6E\u4F18\u5148\u4E8E Worker \u73AF\u5883\u53D8\u91CF\u3002\u6BCF\u9879\u90FD\u53EF\u4EE5\u5355\u72EC\u6539\u56DE\u4F7F\u7528\u73AF\u5883\u9ED8\u8BA4\u3002\u6539\u52A8 SSO \u8BBE\u7F6E\u540E\uFF0C\u8BF7\u91CD\u65B0\u5B8C\u6210\u4E00\u6B21 SSO \u767B\u5F55\uFF0C\u518D\u542F\u7528\u4EC5\u5728\u7D27\u6025\u65F6\u663E\u793A\u6216\u5173\u95ED\u5BC6\u7801\u5165\u53E3\u3002</p>
+    <p class="hint" id="runtime-status" role="status"></p>
+    <div id="runtime-fields"></div>
+    <p class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button class="button primary" type="submit" disabled>\u4FDD\u5B58\u767B\u5F55\u8BBE\u7F6E</button></div>
+  </form>
 </dialog>
 <dialog id="move-dialog" aria-labelledby="move-title"><form class="form" id="move-form">
   <header class="dialog-head"><div><div class="section-label">\u76EE\u5F55\u6392\u5E8F</div><h2 id="move-title">\u79FB\u52A8\u4E66\u7B7E</h2></div><button class="iconbutton close" type="button" aria-label="\u5173\u95ED">\xD7</button></header>
@@ -1875,7 +2046,7 @@ start();
 </div></dialog>
 <noscript><p class="empty">\u6B64\u9875\u9762\u9700\u8981 JavaScript \u624D\u80FD\u663E\u793A\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"435fb449addaf6492c84439ff1171d43400e62d973608924a52b89382bab1dc7"'], "/motion.css": [`/* Independently authored Waymark feedback. A preference in the page and the OS each suppress motion. */
+`, "text/html; charset=utf-8", '"ac5f7fcfdad8e0fe811961789e7dd30472e15ade1d29893ee44cf9216bbfebf6"'], "/motion.css": [`/* Independently authored Waymark feedback. A preference in the page and the OS each suppress motion. */
 :root{--motion-fast:135ms;--motion-theme-speed:285ms;--motion-snap:cubic-bezier(.2,.75,.28,1);--motion-theme-ease:cubic-bezier(.24,.7,.27,1)}
 .button,.iconbutton,.edit-button,.navitem,.tag{transition:scale var(--motion-fast) var(--motion-snap),background-color var(--motion-fast),border-color var(--motion-fast)}
 .button:active,.iconbutton:active,.edit-button:active,.navitem:active,.tag:active{scale:.965}
@@ -1989,7 +2160,19 @@ window.addEventListener('pagehide',clear);
 @media(prefers-color-scheme:dark){[data-theme="auto"] .footer-profile img{filter:invert(1)}}
 @media(max-width:720px){.footer-profile{width:44px;height:44px}}
 .appearance-field{margin:0;padding:0;border:0;min-width:0}.appearance-field legend{padding:0;margin-bottom:6px;font-weight:700;font-size:13px}.pack-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.form .pack-choice,.mode-options label{position:relative;cursor:pointer;gap:0}.pack-choice input,.mode-options input{position:absolute;inline-size:1px!important;block-size:1px!important;min-height:0!important;padding:0!important;opacity:0}.pack-tile{border:1px solid var(--line);border-radius:var(--radius-control);display:grid;min-width:0;background:var(--paper);color:var(--text);padding:9px;gap:8px}.pack-swatch{height:38px;border-radius:6px;display:flex;gap:5px;align-items:center;padding:6px;background:var(--hero);border:1px solid var(--line)}.pack-swatch i{border-radius:50%;width:15px;height:15px;background:var(--accent);display:block}.pack-swatch i:nth-child(2){background:var(--card-surface);border:1px solid var(--card-border)}.pack-swatch i:nth-child(3){background:var(--signal);width:10px;height:10px}.pack-label{white-space:normal;display:grid;gap:3px}.pack-label small{line-height:1.3}.pack-choice input:checked+.pack-tile,.pack-choice input:focus-visible+.pack-tile{outline:2px solid var(--focus);outline-offset:1px}.mode-options{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:4px;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:4px}.mode-options span{display:grid;place-items:center;border-radius:999px;text-align:center;min-height:39px;color:var(--sub)}.mode-options input:checked+span{background:var(--paper);color:var(--text);box-shadow:var(--shadow);font-weight:750}.mode-options input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
-`, "text/css; charset=utf-8", '"ccc1e1200b0c13484b004b51ec4fe62a9081ed4018d85e2f482cf57f13819fe0"'], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+
+#runtime-dialog{width:min(660px,calc(100% - 26px))}
+#runtime-fields{display:grid;gap:12px}
+.runtime-group{min-width:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:9px;display:grid;gap:10px}
+.runtime-group legend{font-weight:700;padding:0 4px}
+.runtime-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,auto);gap:5px 12px;align-items:center;border-top:1px solid var(--line);padding-top:10px}
+.runtime-label{min-width:0;font-size:13px;overflow-wrap:anywhere}
+.runtime-label small{margin-inline-start:7px;color:var(--sub);white-space:nowrap}
+.runtime-value{display:block;color:var(--sub);margin-top:2px}
+.runtime-row [data-value]{grid-column:1/-1}
+@media(max-width:440px){.runtime-group{padding:9px}.runtime-row{gap:5px 8px}.runtime-row select{font-size:12px}}
+#runtime-form .dialog-actions{position:sticky;bottom:0;z-index:1;padding-block:8px;background:var(--paper);border-top:1px solid var(--line)}
+`, "text/css; charset=utf-8", '"121be992c378295c2aadc768b905dd4f2d097ada42769c9af5ea39313416f674"'], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>

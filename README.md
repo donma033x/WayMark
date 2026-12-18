@@ -30,7 +30,11 @@
 
 已经有 Casdoor 或其他 OIDC 登录服务，可以让路标用现有账号登录。没有就继续用上面的密码，不必额外搭一套。需要时看[单点登录设置](docs/oidc.md)，里面有回调地址和登录按钮文案的设置方法。如果浏览器可登录但 Worker 被 CDN 重定向，可用 `OIDC_INTERNAL_BASE` 单独配置服务端地址，或设置 [discovery 的备用端点](docs/oidc.md#worker-无法访问公开登录服务时可选)。浏览器跳转及 ID token 的 `iss` 校验仍使用公开 `OIDC_ISSUER`。
 
-在 Worker 的 **Settings → Variables and Secrets** 添加文本变量 `PASSWORD_LOGIN_MODE`，保存并部署：
+登录路标后，打开 **管理 → 登录与 SSO 设置**，可以修改 SSO 的签发方、内部基址、客户端、管理员 `sub`、按钮文字、备用端点，以及下面的密码登录选项。保存后即时生效，无需重新部署。每项都显示来自页面设置还是环境默认；页面设置优先，选「改用环境默认」即可撤销该项覆盖。升级后如果没在页面保存设置，原有环境变量照常生效。
+
+客户端密钥只写不读：可以替换、清空（即使环境里有密钥，也会停用 SSO）或改用环境默认，页面和 API 都不会返回密钥。通过页面保存的密钥存进 D1，与 Cloudflare 账号处在同一信任边界：能读 D1、备份或导出的人也能读取密钥。想继续使用 Worker Secret，就不要在页面覆盖这个字段。`ADMIN_VERIFIER` 只从 Worker Secret 读取，作为登录配置出错时的独立恢复入口。
+
+密码表单有三种模式（环境变量 `PASSWORD_LOGIN_MODE` 可提供默认值）：
 
 | 值 | 密码登录 |
 | --- | --- |
@@ -38,11 +42,11 @@
 | `emergency` | 平时只显示 SSO。在站点首页加 `?login=password`，再点「登录」才会出现密码表单。 |
 | `off` | 完全关闭密码登录，即使加上紧急参数也不能用。 |
 
-`emergency` 和 `off` 只有在 SSO 配置完整、且管理员用当前配置在这个站点地址（协议、域名、端口）成功通过 SSO 登录至少一次后才生效。在此之前，已设置的密码入口照常可用。
+`emergency` 和 `off` 只有在 SSO 配置完整、且管理员用当前配置在这个站点地址（协议、域名、端口）成功通过 SSO 登录至少一次后才生效。改动页面的 SSO 设置会清除验证记录；重新完成 SSO 前，保留密码表单作为恢复入口。
 
-可用 `PASSWORD_LOGIN_QUERY_PARAM` 自定义紧急入口的参数名。例如设为 `backup`，就用 `?backup=password`。这里的 `password` 是固定文字，不是你的密码；它只负责显示表单，不是安全措施。旧配置 `PASSWORD_LOGIN_DISABLED=true` 仍等同于 `off`，但显式设置的有效 `PASSWORD_LOGIN_MODE` 优先。若 SSO 出了问题，设为 `visible` 再部署即可恢复密码入口（请保留 `ADMIN_VERIFIER`）。
+可用 `PASSWORD_LOGIN_QUERY_PARAM` 自定义紧急入口的参数名。例如设为 `backup`，就用 `?backup=password`。这里的 `password` 是固定文字，不是你的密码；它只负责显示表单，不是安全措施。旧配置 `PASSWORD_LOGIN_DISABLED=true` 仍等同于 `off`，但显式设置的有效 `PASSWORD_LOGIN_MODE` 优先。若已验证的 SSO 后来失效并且密码入口不可用，见[恢复密码入口](docs/oidc.md#恢复密码入口)。
 
-**可选：用网址里的密码直接登录。** 默认关闭。只有在确实需要时，才把 `PASSWORD_URL_LOGIN_ENABLED` 设为 `true` 并重新部署。以 HTTPS 打开 `https://你的站点/?key=你的管理密码`，其中密码要做 URL 编码；可用 `PASSWORD_URL_LOGIN_QUERY_PARAM` 把 `key` 改成其他名字。此选项可搭配 `visible` 或 `emergency`，`off` 生效后仍会拒绝密码登录。
+**可选：用网址里的密码直接登录。** 默认关闭。只有在确实需要时，才在管理页开启（环境默认由 `PASSWORD_URL_LOGIN_ENABLED` 提供）。以 HTTPS 打开 `https://你的站点/?key=你的管理密码`，其中密码要做 URL 编码；可用 `PASSWORD_URL_LOGIN_QUERY_PARAM` 把 `key` 改成其他名字。此选项可搭配 `visible` 或 `emergency`，`off` 生效后仍会拒绝密码登录。
 
 至少 24 位、独立随机生成的密码足以抵抗猜测，但保护不了已泄露的密码。路标会在提交登录前从地址栏和当前历史条目移除密码，对这个页面禁用缓存，不发送 Referer，并用与表单相同的密码校验和限速。不过第一次访问的 URL 仍可能进入浏览器历史或同步、服务器或代理日志。不要把带密码的网址存成书签或发给别人；平时用密码管理器填表更安全。
 

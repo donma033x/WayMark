@@ -21,6 +21,8 @@
 
 这种方式不会随 Git 更新。以后换新脚本前先备份；如果新版本包含数据库迁移，只执行尚未执行的迁移，不要重新初始化。
 
+从已有书签和 SSO 设置的版本升级时，先在同一个 D1 库执行尚未执行的迁移（包括 [0006_runtime_settings.sql](../migrations/0006_runtime_settings.sql)，启用站点内的登录设置），再替换 Worker 脚本。`CREATE TRIGGER … END;` 是一条完整语句，不要拆开。如果这个现有库已由 Wrangler 或初始化 SQL 记录迁移，手工成功应用 `0006` 后也要把 `0006_runtime_settings.sql` 记入 `d1_migrations`，避免日后重跑。用 `npm run deploy` 升级时会自动迁移并记账，不用手工执行。
+
 ## Wrangler 部署
 
 下载并解压仓库，安装 [Node.js 22 或更新的 LTS 版本](https://nodejs.org/en/download)。在包含 `README.md` 的目录打开终端，依次运行：

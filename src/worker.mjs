@@ -1,5 +1,7 @@
 import {allowLoginAttempt} from './login-limit.mjs';
 import {handleOIDC,oidcSettings,oidcIdentityKey} from './oidc.mjs';
+import {readSettings,effectiveEnv,describeSettings,changeSettings,saveSettings,oidcKeys,modes,queryName} from './runtime-settings.mjs';
+const oidcGeneration=Symbol('oidcGeneration');
 const encoder = new TextEncoder();
 const SESSION = '__Host-waymark';
 const MAX_AGE = 43200;
@@ -31,8 +33,8 @@ function equals(left, right) {
 }
 const epoch = () => Math.floor(Date.now()/1000);
 const cookie = (secret, age) => `${SESSION}=${secret}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`;
-const oidcConfigDigest=async config=>asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}`));
-const queryParam=(value,fallback)=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(value)?value:fallback;
+const oidcConfigDigest=async config=>asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}${config.generation?`:page:${config.generation}`:''}`));
+const queryParam=(value,fallback)=>typeof value==='string'&&queryName.test(value)?value:fallback;
 const passwordFormParam=env=>queryParam(env.PASSWORD_LOGIN_QUERY_PARAM,'login');
 function passwordURLParam(env){
   const form=passwordFormParam(env);
@@ -44,11 +46,11 @@ function loginLabel(env){
   const v=typeof env.OIDC_LABEL==='string'?env.OIDC_LABEL.trim():'';
   return v&&v.length<=48&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v)?v:'SSO 登录';
 }
+const requestedMode=env=>modes.includes(env.PASSWORD_LOGIN_MODE)?env.PASSWORD_LOGIN_MODE:env.PASSWORD_LOGIN_DISABLED==='true'?'off':'visible';
 async function loginOptions(env,url){
-  const sso=oidcSettings(env,url.origin);
+  const sso=oidcSettings(env,url.origin,env[oidcGeneration]);
   const configured=adminVerifier.test(env.ADMIN_VERIFIER??'');
-  const requested=env.PASSWORD_LOGIN_MODE;
-  const mode=['visible','emergency','off'].includes(requested)?requested:env.PASSWORD_LOGIN_DISABLED==='true'?'off':'visible';
+  const mode=requestedMode(env);
   let effective='visible';
   if(configured&&mode!=='visible'&&sso){
     const digest=await oidcConfigDigest(sso);
@@ -58,7 +60,7 @@ async function loginOptions(env,url){
   const passwordSession=configured&&effective!=='off';
   const password=passwordSession&&(effective==='visible'||url.searchParams.get(passwordFormParam(env))==='password');
   const passwordURL=passwordSession&&env.PASSWORD_URL_LOGIN_ENABLED==='true';
-  return {sso,password,passwordSession,passwordURL,label:loginLabel(env)};
+  return {sso,password,passwordSession,passwordURL,effectiveMode:effective,label:loginLabel(env)};
 }
 async function sessionDigest(request, env, options=null, optionsForRevocation=false) {
   const match = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)__Host-waymark=(s\.)?([a-f\d]{64})(?:;|$)/);
@@ -74,9 +76,16 @@ async function sessionDigest(request, env, options=null, optionsForRevocation=fa
 async function createSession(env,url,config=null){
   const token=randomHex(32), stamp=epoch();
   const digest=asHex(await sha(config?`oidc:${oidcIdentityKey(config)}:${url.host}:${token}`:`${env.ADMIN_VERIFIER}:${url.host}:${token}`));
-  const statements=[env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(stamp),env.DB.prepare('INSERT INTO sessions (digest,expires_at) VALUES (?,?)').bind(digest,stamp+MAX_AGE)];
-  if(config)statements.push(env.DB.prepare('INSERT INTO oidc_verified_origins (configuration_digest,verified_at) VALUES (?,?) ON CONFLICT(configuration_digest) DO UPDATE SET verified_at=excluded.verified_at').bind(await oidcConfigDigest(config),stamp));
-  await env.DB.batch(statements);
+  const statements=[env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(stamp)];
+  if(config){
+    const current='WHERE (SELECT oidc_generation FROM runtime_settings WHERE id=1)=?';
+    statements.push(
+      env.DB.prepare(`INSERT INTO sessions (digest,expires_at) SELECT ?,? ${current}`).bind(digest,stamp+MAX_AGE,config.generation),
+      env.DB.prepare(`INSERT INTO oidc_verified_origins (configuration_digest,verified_at) SELECT ?,? ${current} ON CONFLICT(configuration_digest) DO UPDATE SET verified_at=excluded.verified_at`).bind(await oidcConfigDigest(config),stamp,config.generation)
+    );
+  }else statements.push(env.DB.prepare('INSERT INTO sessions (digest,expires_at) VALUES (?,?)').bind(digest,stamp+MAX_AGE));
+  const [,created]=await env.DB.batch(statements);
+  if(!created.meta.changes)throw new Error('SSO settings changed during sign-in');
   return cookie(config?`s.${token}`:token,MAX_AGE);
 }
 async function authenticated(request, env,options=null) {
@@ -204,10 +213,33 @@ async function move(request,env){
   if(!result.meta.changes)fail(409,'位置已变化或置顶状态不同，请刷新后再试。');
   return json({id});
 }
-async function api(request, env, url) {
+async function adminSettings(request,env,url,settings){
+  await loginRequired(request,env);
+  if(request.method==='GET'){
+    const options=await loginOptions(env,url);
+    return json({...describeSettings(env,settings,{
+      OIDC_LABEL:options.label,
+      PASSWORD_LOGIN_MODE:requestedMode(env),
+      PASSWORD_LOGIN_QUERY_PARAM:passwordFormParam(env),
+      PASSWORD_URL_LOGIN_ENABLED:env.PASSWORD_URL_LOGIN_ENABLED==='true'?'true':'false',
+      PASSWORD_URL_LOGIN_QUERY_PARAM:passwordURLParam(env)
+    }),effectivePasswordMode:options.effectiveMode});
+  }
+  const {revision,changes}=await readJSON(request,65536);
+  if(revision!==settings.revision)fail(409,'设置已被其他窗口更新，请重新打开设置后再试。');
+  const {next,changed}=changeSettings(env,settings.overrides,changes,fail);
+  if(!changed.length)return json({saved:true,reverify:false});
+  const bumpOIDC=changed.some(k=>oidcKeys.includes(k));
+  if(!adminVerifier.test(env.ADMIN_VERIFIER??'')&&changed.some(k=>oidcKeys.includes(k)&&k!=='OIDC_LABEL'))fail(422,'修改单点登录前，请先在 Worker 中设置 ADMIN_VERIFIER，保留管理密码作为恢复入口。');
+  const result=await saveSettings(env.DB,settings,next,bumpOIDC);
+  if(!result.meta.changes)fail(409,'设置已被其他窗口更新，请重新打开设置后再试。');
+  return json({saved:true,reverify:bumpOIDC});
+}
+async function api(request, env, url, settings) {
   const {method} = request;
   const path = url.pathname;
   if (method !== 'GET' && method !== 'HEAD' && request.headers.get('Origin') !== url.origin) fail(403, '请求来源无效。');
+  if(path==='/api/admin/settings'&&['GET','PUT'].includes(method))return adminSettings(request,env,url,settings);
   if (path === '/api/login' && method === 'POST') {
     const options=await loginOptions(env,url);
     if(!options.password&&!options.passwordURL)fail(options.sso?403:503,options.sso?'当前没有启用这个密码登录入口。':'登录还未配置。');
@@ -273,8 +305,15 @@ export default {
   async fetch(request,env) {
     try {
       const url = new URL(request.url);
-      if(['/auth/oidc/start','/auth/oidc/callback'].includes(url.pathname))return await handleOIDC(request,env,{security,createSession:config=>createSession(env,url,config)});
-      if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return await api(request,env,url);
+      const oidcRoute=['/auth/oidc/start','/auth/oidc/callback'].includes(url.pathname);
+      const apiRoute=url.pathname==='/api'||url.pathname.startsWith('/api/');
+      if(oidcRoute||apiRoute||(url.pathname==='/'&&request.method==='GET'&&url.search)){
+        const settings=await readSettings(env.DB);
+        env=effectiveEnv(env,settings);
+        env[oidcGeneration]=settings.generation;
+        if(oidcRoute)return await handleOIDC(request,env,{security,generation:settings.generation,createSession:config=>createSession(env,url,config)});
+        if(apiRoute)return await api(request,env,url,settings);
+      }
       const param=passwordURLParam(env);
       const credentialLanding=request.method==='GET'&&url.pathname==='/'&&url.searchParams.has(param);
       if(credentialLanding){

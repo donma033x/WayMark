@@ -88,12 +88,23 @@
 </dialog>
 <dialog id="tools-dialog" aria-labelledby="tools-title">
   <div class="form"><header class="dialog-head"><div><div class="section-label">书签管理</div><h2 id="tools-title">管理目录</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+    <button id="runtime-settings-open" class="button quiet" type="button">登录与 SSO 设置</button>
     <button id="start-order" class="button quiet" type="button">开始排序</button>
     <div id="address-setting" class="tool-section"><h3>本次访问的打开方式</h3><label>默认地址类型<select id="address-choice"><option value="primary">主地址</option><option value="home">家中 / 内网</option><option value="vpn">VPN</option><option value="other">其他</option></select></label><p class="hint">仅影响这一次打开的页面。书签没有匹配的备用网址时仍打开主地址。</p></div>
     <div class="tool-section"><h3>分享和备份</h3><p class="hint">公开分享只含公开书签，不含私密备注和备用网址。</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">导出公开书签</button><button id="export-owner" class="button quiet" type="button">下载完整备份</button></div></div>
     <div class="tool-section"><h3>导入路标 JSON</h3><label>选择备份文件<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" class="motion-switch" role="switch" id="import-public">保留文件中的公开标记</label><p class="hint">默认导入为私密。重复网址会跳过，不覆盖现有书签。先预览，再写入。</p><button type="button" class="button quiet" id="import-preview">预览导入</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>确认导入</button></div>
     <p class="error" role="alert" hidden></p>
   </div>
+</dialog>
+<dialog id="runtime-dialog" aria-labelledby="runtime-title">
+  <form class="form" id="runtime-form" autocomplete="off">
+    <header class="dialog-head"><div><div class="section-label">站点管理</div><h2 id="runtime-title">登录与 SSO 设置</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+    <p class="hint">页面设置优先于 Worker 环境变量。每项都可以单独改回使用环境默认。改动 SSO 设置后，请重新完成一次 SSO 登录，再启用仅在紧急时显示或关闭密码入口。</p>
+    <p class="hint" id="runtime-status" role="status"></p>
+    <div id="runtime-fields"></div>
+    <p class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button class="button primary" type="submit" disabled>保存登录设置</button></div>
+  </form>
 </dialog>
 <dialog id="move-dialog" aria-labelledby="move-title"><form class="form" id="move-form">
   <header class="dialog-head"><div><div class="section-label">目录排序</div><h2 id="move-title">移动书签</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>

@@ -354,3 +354,110 @@ test('A wrong URL password is scrubbed, fails authentication, and shares the for
   assert.equal(response.headers.get('retry-after'),'60');
   assert.equal((await openPassword()).status,429);
 }));
+
+function settingsRequest(cookie,body,origin=base){
+  return fetch(base+'/api/admin/settings',{method:body?'PUT':'GET',headers:{...(cookie?{cookie}:{}),...(body?{origin,'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+}
+async function getSettings(cookie){
+  const r=await settingsRequest(cookie);assert.equal(r.status,200,await r.clone().text());
+  assert.equal(r.headers.get('cache-control'),'private, no-store');
+  return r.json();
+}
+async function updateSettings(cookie,changes){
+  const {revision}=await getSettings(cookie);
+  const r=await settingsRequest(cookie,{revision,changes});assert.equal(r.status,200,await r.clone().text());return r.json();
+}
+test('Runtime settings carry forward env defaults and reject guest, cross-origin, stale, and invalid writes',async()=>withGuardWorker({PASSWORD_LOGIN_MODE:'emergency'},async()=>{
+  assert.equal((await settingsRequest()).status,401);
+  assert.equal((await settingsRequest(null,{revision:0,changes:{OIDC_LABEL:'Guest'}})).status,401);
+  const cookie=await verifyOwner();const initial=await getSettings(cookie);
+  assert.deepEqual(initial.fields.OIDC_LABEL,{value:'组织账号入口',source:'env'});
+  assert.deepEqual(initial.fields.PASSWORD_LOGIN_MODE,{value:'emergency',source:'env'});
+  assert.equal(initial.effectivePasswordMode,'emergency');
+  assert.deepEqual(initial.fields.OIDC_CLIENT_SECRET,{source:'env',configured:true});
+  assert.equal((await settingsRequest(cookie,{revision:0,changes:{OIDC_LABEL:'x'}},'https://outside.example.test')).status,403);
+  for(const changes of [
+    {OIDC_ISSUER:'http://auth.example.test'}, {OIDC_ISSUER:'https://auth.example.test/'},
+    {OIDC_TOKEN_ENDPOINT:'https://user:pass@auth.example.test/token'}, {OIDC_JWKS_URI:'https://auth.example.test/keys?unsafe=1'},
+    {OIDC_AUTHORIZATION_ENDPOINT:'https://other.example.test/auth'},
+    {OIDC_OWNER_SUB:' owner '}, {OIDC_OWNER_SUB:'用户'}, {OIDC_OWNER_SUB:'a'.repeat(256)},
+    {PASSWORD_LOGIN_MODE:'broken'}, {PASSWORD_URL_LOGIN_ENABLED:'yes'}, {PASSWORD_LOGIN_QUERY_PARAM:'too many words'},
+    {PASSWORD_URL_LOGIN_QUERY_PARAM:'sso'}, {PASSWORD_LOGIN_QUERY_PARAM:'collision',PASSWORD_URL_LOGIN_QUERY_PARAM:'collision'},
+    {ADMIN_VERIFIER:'forbidden'}, JSON.parse('{"__proto__":"unexpected"}')
+  ])assert.equal((await settingsRequest(cookie,{revision:0,changes})).status,422,JSON.stringify(changes));
+  assert.deepEqual(await getSettings(cookie),initial);
+  assert.deepEqual(await updateSettings(cookie,{PASSWORD_LOGIN_MODE:'visible'}),{saved:true,reverify:false});
+  assert.equal((await settingsRequest(cookie,{revision:0,changes:{OIDC_LABEL:'x'}})).status,409);
+  assert.deepEqual((await getSettings(cookie)).fields.PASSWORD_LOGIN_MODE,{value:'visible',source:'page'});
+  assert.equal((await loginInfo()).passwordEnabled,true);
+  await updateSettings(cookie,{PASSWORD_LOGIN_MODE:null});
+  assert.deepEqual((await getSettings(cookie)).fields.PASSWORD_LOGIN_MODE,{value:'emergency',source:'env'});
+  assert.equal((await loginInfo()).passwordEnabled,false);
+}));
+
+test('Settings overrides reach login flows; OIDC edits reset verification even when reverting to the exact old values',async()=>withGuardWorker({PASSWORD_LOGIN_MODE:'off'},async()=>{
+  let cookie=await verifyOwner();
+  assert.equal((await loginInfo()).passwordEnabled,false);
+  const oldFlow=await flow();
+  assert.deepEqual(await updateSettings(cookie,{OIDC_LABEL:'Page SSO'}),{saved:true,reverify:true});
+  assert.equal((await loginInfo()).ssoLabel,'Page SSO');
+  assert.equal((await loginInfo()).passwordEnabled,true);
+  await checkBlocked(await callback(oldFlow));
+  cookie=await verifyOwner();assert.equal((await loginInfo()).passwordEnabled,false);
+  await updateSettings(cookie,{OIDC_LABEL:null});
+  assert.equal((await loginInfo()).ssoLabel,'组织账号入口');
+  assert.equal((await loginInfo()).passwordEnabled,true);
+  cookie=await verifyOwner();assert.equal((await loginInfo()).passwordEnabled,false);
+  await updateSettings(cookie,{PASSWORD_LOGIN_MODE:'emergency',PASSWORD_LOGIN_QUERY_PARAM:'rescue',PASSWORD_URL_LOGIN_ENABLED:'true',PASSWORD_URL_LOGIN_QUERY_PARAM:'open'});
+  assert.equal((await loginInfo('?login=password')).passwordEnabled,false);
+  assert.equal((await loginInfo('?rescue=password')).passwordEnabled,true);
+  const clean=await fetch(base+credentialQuery('open'));
+  assert.equal(clean.headers.get('cache-control'),'private, no-store');
+  assert.match(await clean.text(),/data-password-url-param="open"/);
+  assert.equal((await openPassword('',pass,true)).status,200);
+}));
+
+test('UI never retrieves a client secret; replacing, clearing, and reverting take effect',async()=>withGuardWorker({},async()=>{
+  const replacement='test-replacement-secret-never-in-response';
+  const pw=await openPassword();assert.equal(pw.status,200);
+  const cookie=pw.headers.get('set-cookie').split(';')[0];
+  for(const viewport of [{width:384,height:820},{width:1100,height:900}]){
+    const page=await browser.newPage({viewport});
+    try{
+      await page.goto(base);
+      await page.getByRole('button',{name:'登录',exact:true}).click();
+      await page.getByLabel('管理密码').fill(pass);
+      await page.locator('#password-submit').click();
+      await page.locator('#tools-toggle').click();
+      await page.getByRole('button',{name:'登录与 SSO 设置'}).click();
+      const dialog=page.getByRole('dialog',{name:'登录与 SSO 设置'});
+      await dialog.getByText('客户端密钥',{exact:true}).waitFor();
+      const secretRow=dialog.locator('[data-key=OIDC_CLIENT_SECRET]');
+      const input=dialog.getByLabel('客户端密钥新值');
+      assert.equal(await input.inputValue(),'');
+      assert.equal(await input.getAttribute('type'),'password');
+      assert.ok(!(await dialog.innerHTML()).includes(clientSecret));
+      if(process.env.WAYMARK_RUNTIME_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_RUNTIME_SHOTS,`waymark-settings-${viewport.width}.png`),animations:'disabled'});
+      if(viewport.width===384){
+        await secretRow.getByRole('combobox',{name:'客户端密钥操作'}).selectOption('set');
+        await input.fill(replacement);
+        await dialog.getByRole('button',{name:'保存登录设置'}).click();
+        await dialog.waitFor({state:'hidden'});
+      }else{
+        assert.equal(await secretRow.getByText('页面设置',{exact:true}).count(),1);
+        assert.ok(!(await dialog.innerHTML()).includes(replacement));
+      }
+    }finally{await page.close();}
+  }
+  const saved=await getSettings(cookie);
+  assert.deepEqual(saved.fields.OIDC_CLIENT_SECRET,{source:'page',configured:true});
+  assert.ok(!JSON.stringify(saved).includes(replacement)&&!JSON.stringify(saved).includes(clientSecret));
+  assert.ok(!(await(await fetch(base+'/api/bookmarks')).text()).includes(replacement));
+  await checkBlocked(await callback(await flow())); // provider rejects the replaced synthetic secret
+  await updateSettings(cookie,{OIDC_CLIENT_SECRET:''});
+  assert.equal((await loginInfo()).ssoAvailable,false);
+  assert.deepEqual((await getSettings(cookie)).fields.OIDC_CLIENT_SECRET,{source:'page',configured:false});
+  await updateSettings(cookie,{OIDC_CLIENT_SECRET:null});
+  assert.deepEqual((await getSettings(cookie)).fields.OIDC_CLIENT_SECRET,{source:'env',configured:true});
+  await verifyOwner();
+}));

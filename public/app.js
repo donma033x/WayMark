@@ -29,6 +29,7 @@ placeSkeleton();
 const loginDialog = $('#login-dialog'), loginForm = $('#login-form'), editDialog = $('#edit-dialog'), editForm = $('#edit-form');
 const loginToggle = $('#login-toggle'), add = $('#add-top'), remove = $('#remove');
 const toolsDialog=$('#tools-dialog'), moveDialog=$('#move-dialog'), addressDialog=$('#address-dialog'), moveForm=$('#move-form');
+const runtimeDialog=$('#runtime-dialog'),runtimeForm=$('#runtime-form'),runtimeFields=$('#runtime-fields');
 const networkNames={home:'家中 / 内网',vpn:'VPN',other:'其他'};
 let network='primary', orderMode=false, dragId=null, moving=null, importFile=null, importStamp=null, activeIndex=-1;
 const addressFields=$('#alt-fields');
@@ -79,7 +80,7 @@ async function api(path,opts={}) {
 function clearPrivate(){
   version++; state.auth=false; state.items=state.items.filter(i=>i.visibility==='public');
   state.view='all'; state.group=null; state.tag=null;
-  for(const d of [editDialog,toolsDialog,moveDialog,addressDialog])if(d.open)d.close();
+  for(const d of [editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog])if(d.open)d.close();
   editForm.reset(); editing=null; moving=null; orderMode=false; network='primary'; resetImport(true); $('#address-list').replaceChildren();render();
 }
 async function load(){
@@ -233,7 +234,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button:not(.tag)
 let toastTimer;
 function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;t.textContent='';},3000);}
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
-for(const d of [loginDialog,editDialog,toolsDialog,moveDialog,addressDialog,appearanceDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
+for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
 editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());
@@ -321,6 +322,77 @@ moveForm.addEventListener('submit',async e=>{
 });
 function stopOrder(){orderMode=false;dragId=null;render();}
 $('#order-done').addEventListener('click',stopOrder);
+const runtimeLabels={
+  OIDC_ISSUER:'公开签发方',OIDC_INTERNAL_BASE:'Worker 访问的基址',OIDC_CLIENT_ID:'客户端 ID',OIDC_CLIENT_SECRET:'客户端密钥',OIDC_OWNER_SUB:'管理员用户 ID（sub）',OIDC_LABEL:'SSO 按钮文字',
+  OIDC_AUTHORIZATION_ENDPOINT:'备用授权端点',OIDC_TOKEN_ENDPOINT:'备用 Token 端点',OIDC_JWKS_URI:'备用 JWKS 端点',
+  PASSWORD_LOGIN_MODE:'密码表单模式',PASSWORD_LOGIN_QUERY_PARAM:'紧急表单参数名',PASSWORD_URL_LOGIN_ENABLED:'带密码的网址直登',PASSWORD_URL_LOGIN_QUERY_PARAM:'网址直登参数名'
+};
+const modeLabels={visible:'始终显示',emergency:'仅紧急入口显示',off:'关闭'};
+const runtimeChoices={PASSWORD_LOGIN_MODE:modeLabels,PASSWORD_URL_LOGIN_ENABLED:{false:'关闭',true:'开启'}};
+let runtimeRevision,runtimeLoad=0;
+const runtimeSave=runtimeForm.querySelector('[type=submit]');
+const runtimeStatus=$('#runtime-status');
+function selectFrom(choices,value){
+  const select=el('select');
+  for(const [key,label] of Object.entries(choices)){const option=el('option','',label);option.value=key;select.append(option);}
+  select.value=value;return select;
+}
+function renderRuntime({revision,fields,effectivePasswordMode}){
+  runtimeRevision=revision;
+  runtimeStatus.textContent=`当前密码表单：${modeLabels[effectivePasswordMode]}。`;
+  for(const [title,prefix,help] of [
+    ['单点登录','OIDC_', '地址须使用 HTTPS。备用端点仅在发现请求失败时使用；只填你信任的服务地址。密钥保存后不会回显。修改 SSO 时请保留 Worker 的管理密码校验值。'],
+    ['密码登录','PASSWORD_', '网址直登默认关闭。打开后，密码仍可能留在首次请求的服务器或代理记录中。管理密码校验值只能在 Worker 中更改。']
+  ]){
+    const group=el('fieldset','runtime-group');group.append(el('legend','',title),el('p','hint',help));
+    for(const [key,label] of Object.entries(runtimeLabels).filter(([key])=>key.startsWith(prefix))){
+      const current=fields[key],secret=key==='OIDC_CLIENT_SECRET',row=el('div','runtime-row');
+      row.dataset.key=key;
+      const value=el('span','runtime-value',secret?(current.configured?'已设置':'未设置'):(runtimeChoices[key]?.[current.value]??(current.value||'未设置')));
+      const summary=el('div','runtime-label');summary.append(el('strong','',label),el('small','',current.source==='page'?'页面设置':'环境默认'),value);
+      const action=selectFrom({keep:'不更改',set:secret?'替换密钥':'设为页面值',...(secret?{clear:'清空密钥并停用 SSO'}:{}),...(current.source==='page'?{env:'改用环境默认'}:{})},'keep');
+      action.dataset.action='';action.setAttribute('aria-label',`${label}操作`);
+      const input=runtimeChoices[key]?selectFrom(runtimeChoices[key],current.value):el('input');
+      input.dataset.value='';input.setAttribute('aria-label',`${label}新值`);
+      if(!runtimeChoices[key]){
+        input.type=secret?'password':/ISSUER|BASE|ENDPOINT|URI/.test(key)?'url':'text';
+        input.maxLength=4095;input.spellcheck=false;input.autocomplete=secret?'new-password':'off';
+        if(!secret)input.value=current.value;
+      }
+      input.hidden=true;input.disabled=true;
+      action.addEventListener('change',()=>{
+        const show=action.value==='set';input.hidden=!show;input.disabled=!show;input.required=show&&secret;
+        if(secret&&!show)input.value='';
+        runtimeSave.disabled=![...runtimeFields.querySelectorAll('[data-action]')].some(item=>item.value!=='keep');
+      });
+      row.append(summary,action,input);group.append(row);
+    }
+    runtimeFields.append(group);
+  }
+}
+$('#runtime-settings-open').addEventListener('click',async()=>{
+  toolsDialog.close();error(runtimeForm);runtimeFields.inert=false;runtimeFields.replaceChildren();runtimeStatus.textContent='正在读取设置…';runtimeSave.disabled=true;
+  const id=++runtimeLoad;runtimeDialog.showModal();
+  try{const data=await api('admin/settings');if(runtimeDialog.open&&id===runtimeLoad)renderRuntime(data);}
+  catch(e){if(runtimeDialog.open&&id===runtimeLoad){runtimeStatus.textContent='';error(runtimeForm,e.message);}}
+});
+runtimeDialog.addEventListener('close',()=>{if(!runtimeDialog.open){runtimeLoad++;runtimeFields.replaceChildren();}});
+runtimeForm.addEventListener('submit',async e=>{
+  e.preventDefault();if(runtimeSave.disabled)return;
+  const changes={};
+  for(const row of runtimeFields.querySelectorAll('[data-key]')){
+    const action=row.querySelector('[data-action]').value;
+    if(action!=='keep')changes[row.dataset.key]=action==='env'?null:action==='clear'?'':row.querySelector('[data-value]').value;
+  }
+  runtimeSave.disabled=true;runtimeFields.inert=true;error(runtimeForm);const id=runtimeLoad;
+  try{
+    const result=await api('admin/settings',{method:'PUT',body:{revision:runtimeRevision,changes}});
+    if(runtimeDialog.open&&id===runtimeLoad)runtimeDialog.close();
+    await load();broadcast?.postMessage('changed');
+    say(result.reverify?'已保存。请重新完成一次 SSO 登录验证。':'已保存登录设置。');
+  }catch(e){if(runtimeDialog.open&&id===runtimeLoad){error(runtimeForm,e.message);runtimeFields.inert=false;runtimeSave.disabled=false;}}
+});
+
 $('#start-order').addEventListener('click',()=>{toolsDialog.close();orderMode=true;state.view='all';state.group=null;state.tag=null;search.value='';activeIndex=-1;render();});
 $('#tools-toggle').addEventListener('click',()=>{error(toolsDialog);$('#address-choice').value=network;toolsDialog.showModal();});
 $('#address-choice').addEventListener('change',e=>{network=e.target.value;render();});

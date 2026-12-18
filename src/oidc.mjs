@@ -22,7 +22,7 @@ function configuredURL(value,localTest){
   return url;
 }
 function optionalURL(value,localTest){return value===undefined||value===''?null:configuredURL(value,localTest);}
-export function oidcSettings(env, requestOrigin){
+export function oidcSettings(env, requestOrigin, generation=0){
   try {
     const {OIDC_ISSUER:issuer,OIDC_CLIENT_ID:clientId,OIDC_CLIENT_SECRET:clientSecret,OIDC_OWNER_SUB:ownerSub,OIDC_REDIRECT_ORIGINS:rawOrigins}=env;
     if(![issuer,clientId,clientSecret,ownerSub,rawOrigins].every(s=>typeof s==='string'&&s.length>0&&s.length<4096))return null;
@@ -43,7 +43,7 @@ export function oidcSettings(env, requestOrigin){
     const jwks=optionalURL(env.OIDC_JWKS_URI,localTest);
     const authorize=optionalURL(env.OIDC_AUTHORIZATION_ENDPOINT,localTest);
     if(authorize&&authorize.origin!==upstream.origin)return null;
-    return {issuer,internalBase,token,jwks,authorize,clientId,clientSecret,ownerSub,algorithm,appName,tokenAuth,origin:requestOrigin,redirectUri:requestOrigin+END};
+    return {issuer,internalBase,token,jwks,authorize,clientId,clientSecret,ownerSub,algorithm,appName,tokenAuth,generation,origin:requestOrigin,redirectUri:requestOrigin+END};
   }catch{return null;}
 }
 export function oidcIdentityKey(config){
@@ -101,18 +101,19 @@ function redirect(location,{transaction=null,session=null,headers={}}={}){
   if(session!==null)h.append('Set-Cookie',session);
   return new Response(null,{status:303,headers:h});
 }
-export async function handleOIDC(request,env,{security,createSession}){
+export async function handleOIDC(request,env,{security,createSession,generation}){
   const url=new URL(request.url);
-  const config=oidcSettings(env,url.origin);
+  const config=oidcSettings(env,url.origin,generation);
   const close=stateCookie('',0);
   const deny=()=>redirect('/?sso=unavailable',{transaction:close,headers:security});
   if(!config||request.method!=='GET')return deny();
+  const stateKey=state=>digest(config.generation?`${config.generation}:${state}`:state);
   try {
     if(url.pathname==='/auth/oidc/start'){
       if(!await allowLoginAttempt(request,env,'oidc'))return deny();
       const provider=await discover(config);
       const state=random(), nonce=random(), verifier=random(), stamp=now();
-      const stateDigest=await digest(state);
+      const stateDigest=await stateKey(state);
       await env.DB.batch([
         env.DB.prepare('DELETE FROM oidc_transactions WHERE expires_at<=?').bind(stamp),
         env.DB.prepare('INSERT INTO oidc_transactions (state_digest,verifier,nonce,origin,expires_at) VALUES (?,?,?,?,?)').bind(stateDigest,verifier,nonce,url.origin,stamp+300)
@@ -123,7 +124,7 @@ export async function handleOIDC(request,env,{security,createSession}){
     }
     const query=url.searchParams, state=query.get('state'), code=query.get('code');
     if(!opaque.test(state||'')||getState(request)!==state||query.getAll('state').length!==1||query.getAll('code').length!==1||!code||code.length>2048||query.has('error')||(query.has('iss')&&(query.getAll('iss').length!==1||query.get('iss')!==config.issuer)))return deny();
-    const flow=await env.DB.prepare('DELETE FROM oidc_transactions WHERE state_digest=? AND origin=? AND expires_at>? RETURNING verifier,nonce').bind(await digest(state),url.origin,now()).first();
+    const flow=await env.DB.prepare('DELETE FROM oidc_transactions WHERE state_digest=? AND origin=? AND expires_at>? RETURNING verifier,nonce').bind(await stateKey(state),url.origin,now()).first();
     if(!flow)return deny();
     const provider=await discover(config);
     const headers={'content-type':'application/x-www-form-urlencoded',accept:'application/json'};
