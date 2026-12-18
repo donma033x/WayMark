@@ -28,7 +28,8 @@
     "wrangler": "4.176.0"
   },
   "dependencies": {
-    "jose": "6.2.3"
+    "jose": "6.2.3",
+    "saxes": "6.0.0"
   },
   "repository": {
     "type": "git",

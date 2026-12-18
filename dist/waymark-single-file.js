@@ -46,9 +46,1348 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+
+The ISC License
+
+Copyright (c) Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+====
+
+The following license is the one that governed sax, from which saxes
+was forked. Isaac Schlueter is not *directly* involved with saxes so
+don't go bugging him for saxes issues.
+
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+====
+
+`String.fromCodePoint` by Mathias Bynens is no longer used, but it can
+still be found in old commits. It was once used according to terms of
+MIT License, as follows:
+
+    Copyright Mathias Bynens <https://mathiasbynens.be/>
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+    LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+    WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+Copyright Louis-Dominique Dubeau and contributors to xmlchars
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 */
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf, __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJS = (cb, mod) => function() {
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from == "object" || typeof from == "function")
+    for (let key of __getOwnPropNames(from))
+      !__hasOwnProp.call(to, key) && key !== except && __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: !0 }) : target,
+  mod
+));
+
+// node_modules/xmlchars/xml/1.0/ed5.js
+var require_ed5 = __commonJS({
+  "node_modules/xmlchars/xml/1.0/ed5.js"(exports) {
+    "use strict";
+    /**
+     * Character classes and associated utilities for the 5th edition of XML 1.0.
+     *
+     * @author Louis-Dominique Dubeau
+     * @license MIT
+     * @copyright Louis-Dominique Dubeau
+     */
+    Object.defineProperty(exports, "__esModule", { value: !0 });
+    exports.CHAR = `	
+\r -\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}`;
+    exports.S = ` 	\r
+`;
+    exports.NAME_START_CHAR = ":A-Z_a-z\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}";
+    exports.NAME_CHAR = "-" + exports.NAME_START_CHAR + ".0-9\xB7\u0300-\u036F\u203F-\u2040";
+    exports.CHAR_RE = new RegExp("^[" + exports.CHAR + "]$", "u");
+    exports.S_RE = new RegExp("^[" + exports.S + "]+$", "u");
+    exports.NAME_START_CHAR_RE = new RegExp("^[" + exports.NAME_START_CHAR + "]$", "u");
+    exports.NAME_CHAR_RE = new RegExp("^[" + exports.NAME_CHAR + "]$", "u");
+    exports.NAME_RE = new RegExp("^[" + exports.NAME_START_CHAR + "][" + exports.NAME_CHAR + "]*$", "u");
+    exports.NMTOKEN_RE = new RegExp("^[" + exports.NAME_CHAR + "]+$", "u");
+    var TAB = 9, NL = 10, CR = 13, SPACE = 32;
+    exports.S_LIST = [SPACE, NL, CR, TAB];
+    function isChar(c) {
+      return c >= SPACE && c <= 55295 || c === NL || c === CR || c === TAB || c >= 57344 && c <= 65533 || c >= 65536 && c <= 1114111;
+    }
+    exports.isChar = isChar;
+    function isS(c) {
+      return c === SPACE || c === NL || c === CR || c === TAB;
+    }
+    exports.isS = isS;
+    function isNameStartChar(c) {
+      return c >= 65 && c <= 90 || c >= 97 && c <= 122 || c === 58 || c === 95 || c === 8204 || c === 8205 || c >= 192 && c <= 214 || c >= 216 && c <= 246 || c >= 248 && c <= 767 || c >= 880 && c <= 893 || c >= 895 && c <= 8191 || c >= 8304 && c <= 8591 || c >= 11264 && c <= 12271 || c >= 12289 && c <= 55295 || c >= 63744 && c <= 64975 || c >= 65008 && c <= 65533 || c >= 65536 && c <= 983039;
+    }
+    exports.isNameStartChar = isNameStartChar;
+    function isNameChar(c) {
+      return isNameStartChar(c) || c >= 48 && c <= 57 || c === 45 || c === 46 || c === 183 || c >= 768 && c <= 879 || c >= 8255 && c <= 8256;
+    }
+    exports.isNameChar = isNameChar;
+  }
+});
+
+// node_modules/xmlchars/xml/1.1/ed2.js
+var require_ed2 = __commonJS({
+  "node_modules/xmlchars/xml/1.1/ed2.js"(exports) {
+    "use strict";
+    /**
+     * Character classes and associated utilities for the 2nd edition of XML 1.1.
+     *
+     * @author Louis-Dominique Dubeau
+     * @license MIT
+     * @copyright Louis-Dominique Dubeau
+     */
+    Object.defineProperty(exports, "__esModule", { value: !0 });
+    exports.CHAR = "-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}";
+    exports.RESTRICTED_CHAR = "-\b\v\f-\x7F-\x84\x86-\x9F";
+    exports.S = ` 	\r
+`;
+    exports.NAME_START_CHAR = ":A-Z_a-z\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}";
+    exports.NAME_CHAR = "-" + exports.NAME_START_CHAR + ".0-9\xB7\u0300-\u036F\u203F-\u2040";
+    exports.CHAR_RE = new RegExp("^[" + exports.CHAR + "]$", "u");
+    exports.RESTRICTED_CHAR_RE = new RegExp("^[" + exports.RESTRICTED_CHAR + "]$", "u");
+    exports.S_RE = new RegExp("^[" + exports.S + "]+$", "u");
+    exports.NAME_START_CHAR_RE = new RegExp("^[" + exports.NAME_START_CHAR + "]$", "u");
+    exports.NAME_CHAR_RE = new RegExp("^[" + exports.NAME_CHAR + "]$", "u");
+    exports.NAME_RE = new RegExp("^[" + exports.NAME_START_CHAR + "][" + exports.NAME_CHAR + "]*$", "u");
+    exports.NMTOKEN_RE = new RegExp("^[" + exports.NAME_CHAR + "]+$", "u");
+    var TAB = 9, NL = 10, CR = 13, SPACE = 32;
+    exports.S_LIST = [SPACE, NL, CR, TAB];
+    function isChar(c) {
+      return c >= 1 && c <= 55295 || c >= 57344 && c <= 65533 || c >= 65536 && c <= 1114111;
+    }
+    exports.isChar = isChar;
+    function isRestrictedChar(c) {
+      return c >= 1 && c <= 8 || c === 11 || c === 12 || c >= 14 && c <= 31 || c >= 127 && c <= 132 || c >= 134 && c <= 159;
+    }
+    exports.isRestrictedChar = isRestrictedChar;
+    function isCharAndNotRestricted(c) {
+      return c === 9 || c === 10 || c === 13 || c > 31 && c < 127 || c === 133 || c > 159 && c <= 55295 || c >= 57344 && c <= 65533 || c >= 65536 && c <= 1114111;
+    }
+    exports.isCharAndNotRestricted = isCharAndNotRestricted;
+    function isS(c) {
+      return c === SPACE || c === NL || c === CR || c === TAB;
+    }
+    exports.isS = isS;
+    function isNameStartChar(c) {
+      return c >= 65 && c <= 90 || c >= 97 && c <= 122 || c === 58 || c === 95 || c === 8204 || c === 8205 || c >= 192 && c <= 214 || c >= 216 && c <= 246 || c >= 248 && c <= 767 || c >= 880 && c <= 893 || c >= 895 && c <= 8191 || c >= 8304 && c <= 8591 || c >= 11264 && c <= 12271 || c >= 12289 && c <= 55295 || c >= 63744 && c <= 64975 || c >= 65008 && c <= 65533 || c >= 65536 && c <= 983039;
+    }
+    exports.isNameStartChar = isNameStartChar;
+    function isNameChar(c) {
+      return isNameStartChar(c) || c >= 48 && c <= 57 || c === 45 || c === 46 || c === 183 || c >= 768 && c <= 879 || c >= 8255 && c <= 8256;
+    }
+    exports.isNameChar = isNameChar;
+  }
+});
+
+// node_modules/xmlchars/xmlns/1.0/ed3.js
+var require_ed3 = __commonJS({
+  "node_modules/xmlchars/xmlns/1.0/ed3.js"(exports) {
+    "use strict";
+    /**
+     * Character class utilities for XML NS 1.0 edition 3.
+     *
+     * @author Louis-Dominique Dubeau
+     * @license MIT
+     * @copyright Louis-Dominique Dubeau
+     */
+    Object.defineProperty(exports, "__esModule", { value: !0 });
+    exports.NC_NAME_START_CHAR = "A-Z_a-z\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}";
+    exports.NC_NAME_CHAR = "-" + exports.NC_NAME_START_CHAR + ".0-9\xB7\u0300-\u036F\u203F-\u2040";
+    exports.NC_NAME_START_CHAR_RE = new RegExp("^[" + exports.NC_NAME_START_CHAR + "]$", "u");
+    exports.NC_NAME_CHAR_RE = new RegExp("^[" + exports.NC_NAME_CHAR + "]$", "u");
+    exports.NC_NAME_RE = new RegExp("^[" + exports.NC_NAME_START_CHAR + "][" + exports.NC_NAME_CHAR + "]*$", "u");
+    function isNCNameStartChar(c) {
+      return c >= 65 && c <= 90 || c === 95 || c >= 97 && c <= 122 || c >= 192 && c <= 214 || c >= 216 && c <= 246 || c >= 248 && c <= 767 || c >= 880 && c <= 893 || c >= 895 && c <= 8191 || c >= 8204 && c <= 8205 || c >= 8304 && c <= 8591 || c >= 11264 && c <= 12271 || c >= 12289 && c <= 55295 || c >= 63744 && c <= 64975 || c >= 65008 && c <= 65533 || c >= 65536 && c <= 983039;
+    }
+    exports.isNCNameStartChar = isNCNameStartChar;
+    function isNCNameChar(c) {
+      return isNCNameStartChar(c) || c === 45 || c === 46 || c >= 48 && c <= 57 || c === 183 || c >= 768 && c <= 879 || c >= 8255 && c <= 8256;
+    }
+    exports.isNCNameChar = isNCNameChar;
+  }
+});
+
+// node_modules/saxes/saxes.js
+var require_saxes = __commonJS({
+  "node_modules/saxes/saxes.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: !0 });
+    exports.SaxesParser = exports.EVENTS = void 0;
+    var ed5 = require_ed5(), ed2 = require_ed2(), NSed3 = require_ed3(), isS = ed5.isS, isChar10 = ed5.isChar, isNameStartChar = ed5.isNameStartChar, isNameChar = ed5.isNameChar, S_LIST = ed5.S_LIST, NAME_RE = ed5.NAME_RE, isChar11 = ed2.isChar, isNCNameStartChar = NSed3.isNCNameStartChar, isNCNameChar = NSed3.isNCNameChar, NC_NAME_RE = NSed3.NC_NAME_RE, XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace", XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/", rootNS = {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
+      __proto__: null,
+      xml: XML_NAMESPACE,
+      xmlns: XMLNS_NAMESPACE
+    }, XML_ENTITIES = {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
+      __proto__: null,
+      amp: "&",
+      gt: ">",
+      lt: "<",
+      quot: '"',
+      apos: "'"
+    }, EOC = -1, NL_LIKE = -2, S_BEGIN = 0, S_BEGIN_WHITESPACE = 1, S_DOCTYPE = 2, S_DOCTYPE_QUOTE = 3, S_DTD = 4, S_DTD_QUOTED = 5, S_DTD_OPEN_WAKA = 6, S_DTD_OPEN_WAKA_BANG = 7, S_DTD_COMMENT = 8, S_DTD_COMMENT_ENDING = 9, S_DTD_COMMENT_ENDED = 10, S_DTD_PI = 11, S_DTD_PI_ENDING = 12, S_TEXT = 13, S_ENTITY = 14, S_OPEN_WAKA = 15, S_OPEN_WAKA_BANG = 16, S_COMMENT = 17, S_COMMENT_ENDING = 18, S_COMMENT_ENDED = 19, S_CDATA = 20, S_CDATA_ENDING = 21, S_CDATA_ENDING_2 = 22, S_PI_FIRST_CHAR = 23, S_PI_REST = 24, S_PI_BODY = 25, S_PI_ENDING = 26, S_XML_DECL_NAME_START = 27, S_XML_DECL_NAME = 28, S_XML_DECL_EQ = 29, S_XML_DECL_VALUE_START = 30, S_XML_DECL_VALUE = 31, S_XML_DECL_SEPARATOR = 32, S_XML_DECL_ENDING = 33, S_OPEN_TAG = 34, S_OPEN_TAG_SLASH = 35, S_ATTRIB = 36, S_ATTRIB_NAME = 37, S_ATTRIB_NAME_SAW_WHITE = 38, S_ATTRIB_VALUE = 39, S_ATTRIB_VALUE_QUOTED = 40, S_ATTRIB_VALUE_CLOSED = 41, S_ATTRIB_VALUE_UNQUOTED = 42, S_CLOSE_TAG = 43, S_CLOSE_TAG_SAW_WHITE = 44, TAB = 9, NL = 10, CR = 13, SPACE = 32, BANG = 33, DQUOTE = 34, AMP = 38, SQUOTE = 39, MINUS = 45, FORWARD_SLASH = 47, SEMICOLON = 59, LESS = 60, EQUAL = 61, GREATER = 62, QUESTION = 63, OPEN_BRACKET = 91, CLOSE_BRACKET = 93, NEL = 133, LS = 8232, isQuote = (c) => c === DQUOTE || c === SQUOTE, QUOTES = [DQUOTE, SQUOTE], DOCTYPE_TERMINATOR = [...QUOTES, OPEN_BRACKET, GREATER], DTD_TERMINATOR = [...QUOTES, LESS, CLOSE_BRACKET], XML_DECL_NAME_TERMINATOR = [EQUAL, QUESTION, ...S_LIST], ATTRIB_VALUE_UNQUOTED_TERMINATOR = [...S_LIST, GREATER, AMP, LESS];
+    function nsPairCheck(parser, prefix, uri) {
+      switch (prefix) {
+        case "xml":
+          uri !== XML_NAMESPACE && parser.fail(`xml prefix must be bound to ${XML_NAMESPACE}.`);
+          break;
+        case "xmlns":
+          uri !== XMLNS_NAMESPACE && parser.fail(`xmlns prefix must be bound to ${XMLNS_NAMESPACE}.`);
+          break;
+        default:
+      }
+      switch (uri) {
+        case XMLNS_NAMESPACE:
+          parser.fail(prefix === "" ? `the default namespace may not be set to ${uri}.` : `may not assign a prefix (even "xmlns") to the URI ${XMLNS_NAMESPACE}.`);
+          break;
+        case XML_NAMESPACE:
+          switch (prefix) {
+            case "xml":
+              break;
+            case "":
+              parser.fail(`the default namespace may not be set to ${uri}.`);
+              break;
+            default:
+              parser.fail("may not assign the xml namespace to another prefix.");
+          }
+          break;
+        default:
+      }
+    }
+    function nsMappingCheck(parser, mapping) {
+      for (let local of Object.keys(mapping))
+        nsPairCheck(parser, local, mapping[local]);
+    }
+    var isNCName = (name) => NC_NAME_RE.test(name), isName = (name) => NAME_RE.test(name), FORBIDDEN_START = 0, FORBIDDEN_BRACKET = 1, FORBIDDEN_BRACKET_BRACKET = 2;
+    exports.EVENTS = [
+      "xmldecl",
+      "text",
+      "processinginstruction",
+      "doctype",
+      "comment",
+      "opentagstart",
+      "attribute",
+      "opentag",
+      "closetag",
+      "cdata",
+      "error",
+      "end",
+      "ready"
+    ];
+    var EVENT_NAME_TO_HANDLER_NAME = {
+      xmldecl: "xmldeclHandler",
+      text: "textHandler",
+      processinginstruction: "piHandler",
+      doctype: "doctypeHandler",
+      comment: "commentHandler",
+      opentagstart: "openTagStartHandler",
+      attribute: "attributeHandler",
+      opentag: "openTagHandler",
+      closetag: "closeTagHandler",
+      cdata: "cdataHandler",
+      error: "errorHandler",
+      end: "endHandler",
+      ready: "readyHandler"
+    }, SaxesParser2 = class {
+      /**
+       * @param opt The parser options.
+       */
+      constructor(opt) {
+        this.opt = opt ?? {}, this.fragmentOpt = !!this.opt.fragment;
+        let xmlnsOpt = this.xmlnsOpt = !!this.opt.xmlns;
+        if (this.trackPosition = this.opt.position !== !1, this.fileName = this.opt.fileName, xmlnsOpt) {
+          this.nameStartCheck = isNCNameStartChar, this.nameCheck = isNCNameChar, this.isName = isNCName, this.processAttribs = this.processAttribsNS, this.pushAttrib = this.pushAttribNS, this.ns = Object.assign({ __proto__: null }, rootNS);
+          let additional = this.opt.additionalNamespaces;
+          additional != null && (nsMappingCheck(this, additional), Object.assign(this.ns, additional));
+        } else
+          this.nameStartCheck = isNameStartChar, this.nameCheck = isNameChar, this.isName = isName, this.processAttribs = this.processAttribsPlain, this.pushAttrib = this.pushAttribPlain;
+        this.stateTable = [
+          /* eslint-disable @typescript-eslint/unbound-method */
+          this.sBegin,
+          this.sBeginWhitespace,
+          this.sDoctype,
+          this.sDoctypeQuote,
+          this.sDTD,
+          this.sDTDQuoted,
+          this.sDTDOpenWaka,
+          this.sDTDOpenWakaBang,
+          this.sDTDComment,
+          this.sDTDCommentEnding,
+          this.sDTDCommentEnded,
+          this.sDTDPI,
+          this.sDTDPIEnding,
+          this.sText,
+          this.sEntity,
+          this.sOpenWaka,
+          this.sOpenWakaBang,
+          this.sComment,
+          this.sCommentEnding,
+          this.sCommentEnded,
+          this.sCData,
+          this.sCDataEnding,
+          this.sCDataEnding2,
+          this.sPIFirstChar,
+          this.sPIRest,
+          this.sPIBody,
+          this.sPIEnding,
+          this.sXMLDeclNameStart,
+          this.sXMLDeclName,
+          this.sXMLDeclEq,
+          this.sXMLDeclValueStart,
+          this.sXMLDeclValue,
+          this.sXMLDeclSeparator,
+          this.sXMLDeclEnding,
+          this.sOpenTag,
+          this.sOpenTagSlash,
+          this.sAttrib,
+          this.sAttribName,
+          this.sAttribNameSawWhite,
+          this.sAttribValue,
+          this.sAttribValueQuoted,
+          this.sAttribValueClosed,
+          this.sAttribValueUnquoted,
+          this.sCloseTag,
+          this.sCloseTagSawWhite
+          /* eslint-enable @typescript-eslint/unbound-method */
+        ], this._init();
+      }
+      /**
+       * Indicates whether or not the parser is closed. If ``true``, wait for
+       * the ``ready`` event to write again.
+       */
+      get closed() {
+        return this._closed;
+      }
+      _init() {
+        var _a;
+        this.openWakaBang = "", this.text = "", this.name = "", this.piTarget = "", this.entity = "", this.q = null, this.tags = [], this.tag = null, this.topNS = null, this.chunk = "", this.chunkPosition = 0, this.i = 0, this.prevI = 0, this.carriedFromPrevious = void 0, this.forbiddenState = FORBIDDEN_START, this.attribList = [];
+        let { fragmentOpt } = this;
+        this.state = fragmentOpt ? S_TEXT : S_BEGIN, this.reportedTextBeforeRoot = this.reportedTextAfterRoot = this.closedRoot = this.sawRoot = fragmentOpt, this.xmlDeclPossible = !fragmentOpt, this.xmlDeclExpects = ["version"], this.entityReturnState = void 0;
+        let { defaultXMLVersion } = this.opt;
+        if (defaultXMLVersion === void 0) {
+          if (this.opt.forceXMLVersion === !0)
+            throw new Error("forceXMLVersion set but defaultXMLVersion is not set");
+          defaultXMLVersion = "1.0";
+        }
+        this.setXMLVersion(defaultXMLVersion), this.positionAtNewLine = 0, this.doctype = !1, this._closed = !1, this.xmlDecl = {
+          version: void 0,
+          encoding: void 0,
+          standalone: void 0
+        }, this.line = 1, this.column = 0, this.ENTITIES = Object.create(XML_ENTITIES), (_a = this.readyHandler) === null || _a === void 0 || _a.call(this);
+      }
+      /**
+       * The stream position the parser is currently looking at. This field is
+       * zero-based.
+       *
+       * This field is not based on counting Unicode characters but is to be
+       * interpreted as a plain index into a JavaScript string.
+       */
+      get position() {
+        return this.chunkPosition + this.i;
+      }
+      /**
+       * The column number of the next character to be read by the parser.  *
+       * This field is zero-based. (The first column in a line is 0.)
+       *
+       * This field reports the index at which the next character would be in the
+       * line if the line were represented as a JavaScript string.  Note that this
+       * *can* be different to a count based on the number of *Unicode characters*
+       * due to how JavaScript handles astral plane characters.
+       *
+       * See [[column]] for a number that corresponds to a count of Unicode
+       * characters.
+       */
+      get columnIndex() {
+        return this.position - this.positionAtNewLine;
+      }
+      /**
+       * Set an event listener on an event. The parser supports one handler per
+       * event type. If you try to set an event handler over an existing handler,
+       * the old handler is silently overwritten.
+       *
+       * @param name The event to listen to.
+       *
+       * @param handler The handler to set.
+       */
+      on(name, handler) {
+        this[EVENT_NAME_TO_HANDLER_NAME[name]] = handler;
+      }
+      /**
+       * Unset an event handler.
+       *
+       * @parma name The event to stop listening to.
+       */
+      off(name) {
+        this[EVENT_NAME_TO_HANDLER_NAME[name]] = void 0;
+      }
+      /**
+       * Make an error object. The error object will have a message that contains
+       * the ``fileName`` option passed at the creation of the parser. If position
+       * tracking was turned on, it will also have line and column number
+       * information.
+       *
+       * @param message The message describing the error to report.
+       *
+       * @returns An error object with a properly formatted message.
+       */
+      makeError(message2) {
+        var _a;
+        let msg = (_a = this.fileName) !== null && _a !== void 0 ? _a : "";
+        return this.trackPosition && (msg.length > 0 && (msg += ":"), msg += `${this.line}:${this.column}`), msg.length > 0 && (msg += ": "), new Error(msg + message2);
+      }
+      /**
+       * Report a parsing error. This method is made public so that client code may
+       * check for issues that are outside the scope of this project and can report
+       * errors.
+       *
+       * @param message The error to report.
+       *
+       * @returns this
+       */
+      fail(message2) {
+        let err = this.makeError(message2), handler = this.errorHandler;
+        if (handler === void 0)
+          throw err;
+        return handler(err), this;
+      }
+      /**
+       * Write a XML data to the parser.
+       *
+       * @param chunk The XML data to write.
+       *
+       * @returns this
+       */
+      // We do need object for the type here. Yes, it often causes problems
+      // but not in this case.
+      write(chunk) {
+        if (this.closed)
+          return this.fail("cannot write after close; assign an onready handler.");
+        let end = !1;
+        chunk === null ? (end = !0, chunk = "") : typeof chunk == "object" && (chunk = chunk.toString()), this.carriedFromPrevious !== void 0 && (chunk = `${this.carriedFromPrevious}${chunk}`, this.carriedFromPrevious = void 0);
+        let limit = chunk.length, lastCode = chunk.charCodeAt(limit - 1);
+        !end && // A trailing CR or surrogate must be carried over to the next
+        // chunk.
+        (lastCode === CR || lastCode >= 55296 && lastCode <= 56319) && (this.carriedFromPrevious = chunk[limit - 1], limit--, chunk = chunk.slice(0, limit));
+        let { stateTable } = this;
+        for (this.chunk = chunk, this.i = 0; this.i < limit; )
+          stateTable[this.state].call(this);
+        return this.chunkPosition += limit, end ? this.end() : this;
+      }
+      /**
+       * Close the current stream. Perform final well-formedness checks and reset
+       * the parser tstate.
+       *
+       * @returns this
+       */
+      close() {
+        return this.write(null);
+      }
+      /**
+       * Get a single code point out of the current chunk. This updates the current
+       * position if we do position tracking.
+       *
+       * This is the algorithm to use for XML 1.0.
+       *
+       * @returns The character read.
+       */
+      getCode10() {
+        let { chunk, i } = this;
+        if (this.prevI = i, this.i = i + 1, i >= chunk.length)
+          return EOC;
+        let code = chunk.charCodeAt(i);
+        if (this.column++, code < 55296) {
+          if (code >= SPACE || code === TAB)
+            return code;
+          switch (code) {
+            case NL:
+              return this.line++, this.column = 0, this.positionAtNewLine = this.position, NL;
+            case CR:
+              return chunk.charCodeAt(i + 1) === NL && (this.i = i + 2), this.line++, this.column = 0, this.positionAtNewLine = this.position, NL_LIKE;
+            default:
+              return this.fail("disallowed character."), code;
+          }
+        }
+        if (code > 56319)
+          return code >= 57344 && code <= 65533 || this.fail("disallowed character."), code;
+        let final = 65536 + (code - 55296) * 1024 + (chunk.charCodeAt(i + 1) - 56320);
+        return this.i = i + 2, final > 1114111 && this.fail("disallowed character."), final;
+      }
+      /**
+       * Get a single code point out of the current chunk. This updates the current
+       * position if we do position tracking.
+       *
+       * This is the algorithm to use for XML 1.1.
+       *
+       * @returns {number} The character read.
+       */
+      getCode11() {
+        let { chunk, i } = this;
+        if (this.prevI = i, this.i = i + 1, i >= chunk.length)
+          return EOC;
+        let code = chunk.charCodeAt(i);
+        if (this.column++, code < 55296) {
+          if (code > 31 && code < 127 || code > 159 && code !== LS || code === TAB)
+            return code;
+          switch (code) {
+            case NL:
+              return this.line++, this.column = 0, this.positionAtNewLine = this.position, NL;
+            case CR: {
+              let next = chunk.charCodeAt(i + 1);
+              (next === NL || next === NEL) && (this.i = i + 2);
+            }
+            /* yes, fall through */
+            case NEL:
+            // 0x85
+            case LS:
+              return this.line++, this.column = 0, this.positionAtNewLine = this.position, NL_LIKE;
+            default:
+              return this.fail("disallowed character."), code;
+          }
+        }
+        if (code > 56319)
+          return code >= 57344 && code <= 65533 || this.fail("disallowed character."), code;
+        let final = 65536 + (code - 55296) * 1024 + (chunk.charCodeAt(i + 1) - 56320);
+        return this.i = i + 2, final > 1114111 && this.fail("disallowed character."), final;
+      }
+      /**
+       * Like ``getCode`` but with the return value normalized so that ``NL`` is
+       * returned for ``NL_LIKE``.
+       */
+      getCodeNorm() {
+        let c = this.getCode();
+        return c === NL_LIKE ? NL : c;
+      }
+      unget() {
+        this.i = this.prevI, this.column--;
+      }
+      /**
+       * Capture characters into a buffer until encountering one of a set of
+       * characters.
+       *
+       * @param chars An array of codepoints. Encountering a character in the array
+       * ends the capture. (``chars`` may safely contain ``NL``.)
+       *
+       * @return The character code that made the capture end, or ``EOC`` if we hit
+       * the end of the chunk. The return value cannot be NL_LIKE: NL is returned
+       * instead.
+       */
+      captureTo(chars) {
+        let { i: start } = this, { chunk } = this;
+        for (; ; ) {
+          let c = this.getCode(), isNLLike = c === NL_LIKE, final = isNLLike ? NL : c;
+          if (final === EOC || chars.includes(final))
+            return this.text += chunk.slice(start, this.prevI), final;
+          isNLLike && (this.text += `${chunk.slice(start, this.prevI)}
+`, start = this.i);
+        }
+      }
+      /**
+       * Capture characters into a buffer until encountering a character.
+       *
+       * @param char The codepoint that ends the capture. **NOTE ``char`` MAY NOT
+       * CONTAIN ``NL``.** Passing ``NL`` will result in buggy behavior.
+       *
+       * @return ``true`` if we ran into the character. Otherwise, we ran into the
+       * end of the current chunk.
+       */
+      captureToChar(char) {
+        let { i: start } = this, { chunk } = this;
+        for (; ; ) {
+          let c = this.getCode();
+          switch (c) {
+            case NL_LIKE:
+              this.text += `${chunk.slice(start, this.prevI)}
+`, start = this.i, c = NL;
+              break;
+            case EOC:
+              return this.text += chunk.slice(start), !1;
+            default:
+          }
+          if (c === char)
+            return this.text += chunk.slice(start, this.prevI), !0;
+        }
+      }
+      /**
+       * Capture characters that satisfy ``isNameChar`` into the ``name`` field of
+       * this parser.
+       *
+       * @return The character code that made the test fail, or ``EOC`` if we hit
+       * the end of the chunk. The return value cannot be NL_LIKE: NL is returned
+       * instead.
+       */
+      captureNameChars() {
+        let { chunk, i: start } = this;
+        for (; ; ) {
+          let c = this.getCode();
+          if (c === EOC)
+            return this.name += chunk.slice(start), EOC;
+          if (!isNameChar(c))
+            return this.name += chunk.slice(start, this.prevI), c === NL_LIKE ? NL : c;
+        }
+      }
+      /**
+       * Skip white spaces.
+       *
+       * @return The character that ended the skip, or ``EOC`` if we hit
+       * the end of the chunk. The return value cannot be NL_LIKE: NL is returned
+       * instead.
+       */
+      skipSpaces() {
+        for (; ; ) {
+          let c = this.getCodeNorm();
+          if (c === EOC || !isS(c))
+            return c;
+        }
+      }
+      setXMLVersion(version) {
+        this.currentXMLVersion = version, version === "1.0" ? (this.isChar = isChar10, this.getCode = this.getCode10) : (this.isChar = isChar11, this.getCode = this.getCode11);
+      }
+      // STATE ENGINE METHODS
+      // This needs to be a state separate from S_BEGIN_WHITESPACE because we want
+      // to be sure never to come back to this state later.
+      sBegin() {
+        this.chunk.charCodeAt(0) === 65279 && (this.i++, this.column++), this.state = S_BEGIN_WHITESPACE;
+      }
+      sBeginWhitespace() {
+        let iBefore = this.i, c = this.skipSpaces();
+        switch (this.prevI !== iBefore && (this.xmlDeclPossible = !1), c) {
+          case LESS:
+            if (this.state = S_OPEN_WAKA, this.text.length !== 0)
+              throw new Error("no-empty text at start");
+            break;
+          case EOC:
+            break;
+          default:
+            this.unget(), this.state = S_TEXT, this.xmlDeclPossible = !1;
+        }
+      }
+      sDoctype() {
+        var _a;
+        let c = this.captureTo(DOCTYPE_TERMINATOR);
+        switch (c) {
+          case GREATER: {
+            (_a = this.doctypeHandler) === null || _a === void 0 || _a.call(this, this.text), this.text = "", this.state = S_TEXT, this.doctype = !0;
+            break;
+          }
+          case EOC:
+            break;
+          default:
+            this.text += String.fromCodePoint(c), c === OPEN_BRACKET ? this.state = S_DTD : isQuote(c) && (this.state = S_DOCTYPE_QUOTE, this.q = c);
+        }
+      }
+      sDoctypeQuote() {
+        let q = this.q;
+        this.captureToChar(q) && (this.text += String.fromCodePoint(q), this.q = null, this.state = S_DOCTYPE);
+      }
+      sDTD() {
+        let c = this.captureTo(DTD_TERMINATOR);
+        c !== EOC && (this.text += String.fromCodePoint(c), c === CLOSE_BRACKET ? this.state = S_DOCTYPE : c === LESS ? this.state = S_DTD_OPEN_WAKA : isQuote(c) && (this.state = S_DTD_QUOTED, this.q = c));
+      }
+      sDTDQuoted() {
+        let q = this.q;
+        this.captureToChar(q) && (this.text += String.fromCodePoint(q), this.state = S_DTD, this.q = null);
+      }
+      sDTDOpenWaka() {
+        let c = this.getCodeNorm();
+        switch (this.text += String.fromCodePoint(c), c) {
+          case BANG:
+            this.state = S_DTD_OPEN_WAKA_BANG, this.openWakaBang = "";
+            break;
+          case QUESTION:
+            this.state = S_DTD_PI;
+            break;
+          default:
+            this.state = S_DTD;
+        }
+      }
+      sDTDOpenWakaBang() {
+        let char = String.fromCodePoint(this.getCodeNorm()), owb = this.openWakaBang += char;
+        this.text += char, owb !== "-" && (this.state = owb === "--" ? S_DTD_COMMENT : S_DTD, this.openWakaBang = "");
+      }
+      sDTDComment() {
+        this.captureToChar(MINUS) && (this.text += "-", this.state = S_DTD_COMMENT_ENDING);
+      }
+      sDTDCommentEnding() {
+        let c = this.getCodeNorm();
+        this.text += String.fromCodePoint(c), this.state = c === MINUS ? S_DTD_COMMENT_ENDED : S_DTD_COMMENT;
+      }
+      sDTDCommentEnded() {
+        let c = this.getCodeNorm();
+        this.text += String.fromCodePoint(c), c === GREATER ? this.state = S_DTD : (this.fail("malformed comment."), this.state = S_DTD_COMMENT);
+      }
+      sDTDPI() {
+        this.captureToChar(QUESTION) && (this.text += "?", this.state = S_DTD_PI_ENDING);
+      }
+      sDTDPIEnding() {
+        let c = this.getCodeNorm();
+        this.text += String.fromCodePoint(c), c === GREATER && (this.state = S_DTD);
+      }
+      sText() {
+        this.tags.length !== 0 ? this.handleTextInRoot() : this.handleTextOutsideRoot();
+      }
+      sEntity() {
+        let { i: start } = this, { chunk } = this;
+        loop:
+          for (; ; )
+            switch (this.getCode()) {
+              case NL_LIKE:
+                this.entity += `${chunk.slice(start, this.prevI)}
+`, start = this.i;
+                break;
+              case SEMICOLON: {
+                let { entityReturnState } = this, entity = this.entity + chunk.slice(start, this.prevI);
+                this.state = entityReturnState;
+                let parsed;
+                entity === "" ? (this.fail("empty entity name."), parsed = "&;") : (parsed = this.parseEntity(entity), this.entity = ""), (entityReturnState !== S_TEXT || this.textHandler !== void 0) && (this.text += parsed);
+                break loop;
+              }
+              case EOC:
+                this.entity += chunk.slice(start);
+                break loop;
+              default:
+            }
+      }
+      sOpenWaka() {
+        let c = this.getCode();
+        if (isNameStartChar(c))
+          this.state = S_OPEN_TAG, this.unget(), this.xmlDeclPossible = !1;
+        else
+          switch (c) {
+            case FORWARD_SLASH:
+              this.state = S_CLOSE_TAG, this.xmlDeclPossible = !1;
+              break;
+            case BANG:
+              this.state = S_OPEN_WAKA_BANG, this.openWakaBang = "", this.xmlDeclPossible = !1;
+              break;
+            case QUESTION:
+              this.state = S_PI_FIRST_CHAR;
+              break;
+            default:
+              this.fail("disallowed character in tag name"), this.state = S_TEXT, this.xmlDeclPossible = !1;
+          }
+      }
+      sOpenWakaBang() {
+        switch (this.openWakaBang += String.fromCodePoint(this.getCodeNorm()), this.openWakaBang) {
+          case "[CDATA[":
+            !this.sawRoot && !this.reportedTextBeforeRoot && (this.fail("text data outside of root node."), this.reportedTextBeforeRoot = !0), this.closedRoot && !this.reportedTextAfterRoot && (this.fail("text data outside of root node."), this.reportedTextAfterRoot = !0), this.state = S_CDATA, this.openWakaBang = "";
+            break;
+          case "--":
+            this.state = S_COMMENT, this.openWakaBang = "";
+            break;
+          case "DOCTYPE":
+            this.state = S_DOCTYPE, (this.doctype || this.sawRoot) && this.fail("inappropriately located doctype declaration."), this.openWakaBang = "";
+            break;
+          default:
+            this.openWakaBang.length >= 7 && this.fail("incorrect syntax.");
+        }
+      }
+      sComment() {
+        this.captureToChar(MINUS) && (this.state = S_COMMENT_ENDING);
+      }
+      sCommentEnding() {
+        var _a;
+        let c = this.getCodeNorm();
+        c === MINUS ? (this.state = S_COMMENT_ENDED, (_a = this.commentHandler) === null || _a === void 0 || _a.call(this, this.text), this.text = "") : (this.text += `-${String.fromCodePoint(c)}`, this.state = S_COMMENT);
+      }
+      sCommentEnded() {
+        let c = this.getCodeNorm();
+        c !== GREATER ? (this.fail("malformed comment."), this.text += `--${String.fromCodePoint(c)}`, this.state = S_COMMENT) : this.state = S_TEXT;
+      }
+      sCData() {
+        this.captureToChar(CLOSE_BRACKET) && (this.state = S_CDATA_ENDING);
+      }
+      sCDataEnding() {
+        let c = this.getCodeNorm();
+        c === CLOSE_BRACKET ? this.state = S_CDATA_ENDING_2 : (this.text += `]${String.fromCodePoint(c)}`, this.state = S_CDATA);
+      }
+      sCDataEnding2() {
+        var _a;
+        let c = this.getCodeNorm();
+        switch (c) {
+          case GREATER: {
+            (_a = this.cdataHandler) === null || _a === void 0 || _a.call(this, this.text), this.text = "", this.state = S_TEXT;
+            break;
+          }
+          case CLOSE_BRACKET:
+            this.text += "]";
+            break;
+          default:
+            this.text += `]]${String.fromCodePoint(c)}`, this.state = S_CDATA;
+        }
+      }
+      // We need this separate state to check the first character fo the pi target
+      // with this.nameStartCheck which allows less characters than this.nameCheck.
+      sPIFirstChar() {
+        let c = this.getCodeNorm();
+        this.nameStartCheck(c) ? (this.piTarget += String.fromCodePoint(c), this.state = S_PI_REST) : c === QUESTION || isS(c) ? (this.fail("processing instruction without a target."), this.state = c === QUESTION ? S_PI_ENDING : S_PI_BODY) : (this.fail("disallowed character in processing instruction name."), this.piTarget += String.fromCodePoint(c), this.state = S_PI_REST);
+      }
+      sPIRest() {
+        let { chunk, i: start } = this;
+        for (; ; ) {
+          let c = this.getCodeNorm();
+          if (c === EOC) {
+            this.piTarget += chunk.slice(start);
+            return;
+          }
+          if (!this.nameCheck(c)) {
+            this.piTarget += chunk.slice(start, this.prevI);
+            let isQuestion = c === QUESTION;
+            isQuestion || isS(c) ? this.piTarget === "xml" ? (this.xmlDeclPossible || this.fail("an XML declaration must be at the start of the document."), this.state = isQuestion ? S_XML_DECL_ENDING : S_XML_DECL_NAME_START) : this.state = isQuestion ? S_PI_ENDING : S_PI_BODY : (this.fail("disallowed character in processing instruction name."), this.piTarget += String.fromCodePoint(c));
+            break;
+          }
+        }
+      }
+      sPIBody() {
+        if (this.text.length === 0) {
+          let c = this.getCodeNorm();
+          c === QUESTION ? this.state = S_PI_ENDING : isS(c) || (this.text = String.fromCodePoint(c));
+        } else this.captureToChar(QUESTION) && (this.state = S_PI_ENDING);
+      }
+      sPIEnding() {
+        var _a;
+        let c = this.getCodeNorm();
+        if (c === GREATER) {
+          let { piTarget } = this;
+          piTarget.toLowerCase() === "xml" && this.fail("the XML declaration must appear at the start of the document."), (_a = this.piHandler) === null || _a === void 0 || _a.call(this, {
+            target: piTarget,
+            body: this.text
+          }), this.piTarget = this.text = "", this.state = S_TEXT;
+        } else c === QUESTION ? this.text += "?" : (this.text += `?${String.fromCodePoint(c)}`, this.state = S_PI_BODY);
+        this.xmlDeclPossible = !1;
+      }
+      sXMLDeclNameStart() {
+        let c = this.skipSpaces();
+        if (c === QUESTION) {
+          this.state = S_XML_DECL_ENDING;
+          return;
+        }
+        c !== EOC && (this.state = S_XML_DECL_NAME, this.name = String.fromCodePoint(c));
+      }
+      sXMLDeclName() {
+        let c = this.captureTo(XML_DECL_NAME_TERMINATOR);
+        if (c === QUESTION) {
+          this.state = S_XML_DECL_ENDING, this.name += this.text, this.text = "", this.fail("XML declaration is incomplete.");
+          return;
+        }
+        if (isS(c) || c === EQUAL) {
+          if (this.name += this.text, this.text = "", !this.xmlDeclExpects.includes(this.name))
+            switch (this.name.length) {
+              case 0:
+                this.fail("did not expect any more name/value pairs.");
+                break;
+              case 1:
+                this.fail(`expected the name ${this.xmlDeclExpects[0]}.`);
+                break;
+              default:
+                this.fail(`expected one of ${this.xmlDeclExpects.join(", ")}`);
+            }
+          this.state = c === EQUAL ? S_XML_DECL_VALUE_START : S_XML_DECL_EQ;
+        }
+      }
+      sXMLDeclEq() {
+        let c = this.getCodeNorm();
+        if (c === QUESTION) {
+          this.state = S_XML_DECL_ENDING, this.fail("XML declaration is incomplete.");
+          return;
+        }
+        isS(c) || (c !== EQUAL && this.fail("value required."), this.state = S_XML_DECL_VALUE_START);
+      }
+      sXMLDeclValueStart() {
+        let c = this.getCodeNorm();
+        if (c === QUESTION) {
+          this.state = S_XML_DECL_ENDING, this.fail("XML declaration is incomplete.");
+          return;
+        }
+        isS(c) || (isQuote(c) ? this.q = c : (this.fail("value must be quoted."), this.q = SPACE), this.state = S_XML_DECL_VALUE);
+      }
+      sXMLDeclValue() {
+        let c = this.captureTo([this.q, QUESTION]);
+        if (c === QUESTION) {
+          this.state = S_XML_DECL_ENDING, this.text = "", this.fail("XML declaration is incomplete.");
+          return;
+        }
+        if (c === EOC)
+          return;
+        let value = this.text;
+        switch (this.text = "", this.name) {
+          case "version": {
+            this.xmlDeclExpects = ["encoding", "standalone"];
+            let version = value;
+            this.xmlDecl.version = version, /^1\.[0-9]+$/.test(version) ? this.opt.forceXMLVersion || this.setXMLVersion(version) : this.fail("version number must match /^1\\.[0-9]+$/.");
+            break;
+          }
+          case "encoding":
+            /^[A-Za-z][A-Za-z0-9._-]*$/.test(value) || this.fail("encoding value must match /^[A-Za-z0-9][A-Za-z0-9._-]*$/."), this.xmlDeclExpects = ["standalone"], this.xmlDecl.encoding = value;
+            break;
+          case "standalone":
+            value !== "yes" && value !== "no" && this.fail('standalone value must match "yes" or "no".'), this.xmlDeclExpects = [], this.xmlDecl.standalone = value;
+            break;
+          default:
+        }
+        this.name = "", this.state = S_XML_DECL_SEPARATOR;
+      }
+      sXMLDeclSeparator() {
+        let c = this.getCodeNorm();
+        if (c === QUESTION) {
+          this.state = S_XML_DECL_ENDING;
+          return;
+        }
+        isS(c) || (this.fail("whitespace required."), this.unget()), this.state = S_XML_DECL_NAME_START;
+      }
+      sXMLDeclEnding() {
+        var _a;
+        this.getCodeNorm() === GREATER ? (this.piTarget !== "xml" ? this.fail("processing instructions are not allowed before root.") : this.name !== "version" && this.xmlDeclExpects.includes("version") && this.fail("XML declaration must contain a version."), (_a = this.xmldeclHandler) === null || _a === void 0 || _a.call(this, this.xmlDecl), this.name = "", this.piTarget = this.text = "", this.state = S_TEXT) : this.fail("The character ? is disallowed anywhere in XML declarations."), this.xmlDeclPossible = !1;
+      }
+      sOpenTag() {
+        var _a;
+        let c = this.captureNameChars();
+        if (c === EOC)
+          return;
+        let tag2 = this.tag = {
+          name: this.name,
+          attributes: /* @__PURE__ */ Object.create(null)
+        };
+        switch (this.name = "", this.xmlnsOpt && (this.topNS = tag2.ns = /* @__PURE__ */ Object.create(null)), (_a = this.openTagStartHandler) === null || _a === void 0 || _a.call(this, tag2), this.sawRoot = !0, !this.fragmentOpt && this.closedRoot && this.fail("documents may contain only one root."), c) {
+          case GREATER:
+            this.openTag();
+            break;
+          case FORWARD_SLASH:
+            this.state = S_OPEN_TAG_SLASH;
+            break;
+          default:
+            isS(c) || this.fail("disallowed character in tag name."), this.state = S_ATTRIB;
+        }
+      }
+      sOpenTagSlash() {
+        this.getCode() === GREATER ? this.openSelfClosingTag() : (this.fail("forward-slash in opening tag not followed by >."), this.state = S_ATTRIB);
+      }
+      sAttrib() {
+        let c = this.skipSpaces();
+        c !== EOC && (isNameStartChar(c) ? (this.unget(), this.state = S_ATTRIB_NAME) : c === GREATER ? this.openTag() : c === FORWARD_SLASH ? this.state = S_OPEN_TAG_SLASH : this.fail("disallowed character in attribute name."));
+      }
+      sAttribName() {
+        let c = this.captureNameChars();
+        c === EQUAL ? this.state = S_ATTRIB_VALUE : isS(c) ? this.state = S_ATTRIB_NAME_SAW_WHITE : c === GREATER ? (this.fail("attribute without value."), this.pushAttrib(this.name, this.name), this.name = this.text = "", this.openTag()) : c !== EOC && this.fail("disallowed character in attribute name.");
+      }
+      sAttribNameSawWhite() {
+        let c = this.skipSpaces();
+        switch (c) {
+          case EOC:
+            return;
+          case EQUAL:
+            this.state = S_ATTRIB_VALUE;
+            break;
+          default:
+            this.fail("attribute without value."), this.text = "", this.name = "", c === GREATER ? this.openTag() : isNameStartChar(c) ? (this.unget(), this.state = S_ATTRIB_NAME) : (this.fail("disallowed character in attribute name."), this.state = S_ATTRIB);
+        }
+      }
+      sAttribValue() {
+        let c = this.getCodeNorm();
+        isQuote(c) ? (this.q = c, this.state = S_ATTRIB_VALUE_QUOTED) : isS(c) || (this.fail("unquoted attribute value."), this.state = S_ATTRIB_VALUE_UNQUOTED, this.unget());
+      }
+      sAttribValueQuoted() {
+        let { q, chunk } = this, { i: start } = this;
+        for (; ; )
+          switch (this.getCode()) {
+            case q:
+              this.pushAttrib(this.name, this.text + chunk.slice(start, this.prevI)), this.name = this.text = "", this.q = null, this.state = S_ATTRIB_VALUE_CLOSED;
+              return;
+            case AMP:
+              this.text += chunk.slice(start, this.prevI), this.state = S_ENTITY, this.entityReturnState = S_ATTRIB_VALUE_QUOTED;
+              return;
+            case NL:
+            case NL_LIKE:
+            case TAB:
+              this.text += `${chunk.slice(start, this.prevI)} `, start = this.i;
+              break;
+            case LESS:
+              this.text += chunk.slice(start, this.prevI), this.fail("disallowed character.");
+              return;
+            case EOC:
+              this.text += chunk.slice(start);
+              return;
+            default:
+          }
+      }
+      sAttribValueClosed() {
+        let c = this.getCodeNorm();
+        isS(c) ? this.state = S_ATTRIB : c === GREATER ? this.openTag() : c === FORWARD_SLASH ? this.state = S_OPEN_TAG_SLASH : isNameStartChar(c) ? (this.fail("no whitespace between attributes."), this.unget(), this.state = S_ATTRIB_NAME) : this.fail("disallowed character in attribute name.");
+      }
+      sAttribValueUnquoted() {
+        let c = this.captureTo(ATTRIB_VALUE_UNQUOTED_TERMINATOR);
+        switch (c) {
+          case AMP:
+            this.state = S_ENTITY, this.entityReturnState = S_ATTRIB_VALUE_UNQUOTED;
+            break;
+          case LESS:
+            this.fail("disallowed character.");
+            break;
+          case EOC:
+            break;
+          default:
+            this.text.includes("]]>") && this.fail('the string "]]>" is disallowed in char data.'), this.pushAttrib(this.name, this.text), this.name = this.text = "", c === GREATER ? this.openTag() : this.state = S_ATTRIB;
+        }
+      }
+      sCloseTag() {
+        let c = this.captureNameChars();
+        c === GREATER ? this.closeTag() : isS(c) ? this.state = S_CLOSE_TAG_SAW_WHITE : c !== EOC && this.fail("disallowed character in closing tag.");
+      }
+      sCloseTagSawWhite() {
+        switch (this.skipSpaces()) {
+          case GREATER:
+            this.closeTag();
+            break;
+          case EOC:
+            break;
+          default:
+            this.fail("disallowed character in closing tag.");
+        }
+      }
+      // END OF STATE ENGINE METHODS
+      handleTextInRoot() {
+        let { i: start, forbiddenState } = this, { chunk, textHandler: handler } = this;
+        scanLoop:
+          for (; ; )
+            switch (this.getCode()) {
+              case LESS: {
+                if (this.state = S_OPEN_WAKA, handler !== void 0) {
+                  let { text } = this, slice = chunk.slice(start, this.prevI);
+                  text.length !== 0 ? (handler(text + slice), this.text = "") : slice.length !== 0 && handler(slice);
+                }
+                forbiddenState = FORBIDDEN_START;
+                break scanLoop;
+              }
+              case AMP:
+                this.state = S_ENTITY, this.entityReturnState = S_TEXT, handler !== void 0 && (this.text += chunk.slice(start, this.prevI)), forbiddenState = FORBIDDEN_START;
+                break scanLoop;
+              case CLOSE_BRACKET:
+                switch (forbiddenState) {
+                  case FORBIDDEN_START:
+                    forbiddenState = FORBIDDEN_BRACKET;
+                    break;
+                  case FORBIDDEN_BRACKET:
+                    forbiddenState = FORBIDDEN_BRACKET_BRACKET;
+                    break;
+                  case FORBIDDEN_BRACKET_BRACKET:
+                    break;
+                  default:
+                    throw new Error("impossible state");
+                }
+                break;
+              case GREATER:
+                forbiddenState === FORBIDDEN_BRACKET_BRACKET && this.fail('the string "]]>" is disallowed in char data.'), forbiddenState = FORBIDDEN_START;
+                break;
+              case NL_LIKE:
+                handler !== void 0 && (this.text += `${chunk.slice(start, this.prevI)}
+`), start = this.i, forbiddenState = FORBIDDEN_START;
+                break;
+              case EOC:
+                handler !== void 0 && (this.text += chunk.slice(start));
+                break scanLoop;
+              default:
+                forbiddenState = FORBIDDEN_START;
+            }
+        this.forbiddenState = forbiddenState;
+      }
+      handleTextOutsideRoot() {
+        let { i: start } = this, { chunk, textHandler: handler } = this, nonSpace = !1;
+        outRootLoop:
+          for (; ; ) {
+            let code = this.getCode();
+            switch (code) {
+              case LESS: {
+                if (this.state = S_OPEN_WAKA, handler !== void 0) {
+                  let { text } = this, slice = chunk.slice(start, this.prevI);
+                  text.length !== 0 ? (handler(text + slice), this.text = "") : slice.length !== 0 && handler(slice);
+                }
+                break outRootLoop;
+              }
+              case AMP:
+                this.state = S_ENTITY, this.entityReturnState = S_TEXT, handler !== void 0 && (this.text += chunk.slice(start, this.prevI)), nonSpace = !0;
+                break outRootLoop;
+              case NL_LIKE:
+                handler !== void 0 && (this.text += `${chunk.slice(start, this.prevI)}
+`), start = this.i;
+                break;
+              case EOC:
+                handler !== void 0 && (this.text += chunk.slice(start));
+                break outRootLoop;
+              default:
+                isS(code) || (nonSpace = !0);
+            }
+          }
+        nonSpace && (!this.sawRoot && !this.reportedTextBeforeRoot && (this.fail("text data outside of root node."), this.reportedTextBeforeRoot = !0), this.closedRoot && !this.reportedTextAfterRoot && (this.fail("text data outside of root node."), this.reportedTextAfterRoot = !0));
+      }
+      pushAttribNS(name, value) {
+        var _a;
+        let { prefix, local } = this.qname(name), attr = { name, prefix, local, value };
+        if (this.attribList.push(attr), (_a = this.attributeHandler) === null || _a === void 0 || _a.call(this, attr), prefix === "xmlns") {
+          let trimmed = value.trim();
+          this.currentXMLVersion === "1.0" && trimmed === "" && this.fail("invalid attempt to undefine prefix in XML 1.0"), this.topNS[local] = trimmed, nsPairCheck(this, local, trimmed);
+        } else if (name === "xmlns") {
+          let trimmed = value.trim();
+          this.topNS[""] = trimmed, nsPairCheck(this, "", trimmed);
+        }
+      }
+      pushAttribPlain(name, value) {
+        var _a;
+        let attr = { name, value };
+        this.attribList.push(attr), (_a = this.attributeHandler) === null || _a === void 0 || _a.call(this, attr);
+      }
+      /**
+       * End parsing. This performs final well-formedness checks and resets the
+       * parser to a clean state.
+       *
+       * @returns this
+       */
+      end() {
+        var _a, _b;
+        this.sawRoot || this.fail("document must contain a root element.");
+        let { tags } = this;
+        for (; tags.length > 0; ) {
+          let tag2 = tags.pop();
+          this.fail(`unclosed tag: ${tag2.name}`);
+        }
+        this.state !== S_BEGIN && this.state !== S_TEXT && this.fail("unexpected end.");
+        let { text } = this;
+        return text.length !== 0 && ((_a = this.textHandler) === null || _a === void 0 || _a.call(this, text), this.text = ""), this._closed = !0, (_b = this.endHandler) === null || _b === void 0 || _b.call(this), this._init(), this;
+      }
+      /**
+       * Resolve a namespace prefix.
+       *
+       * @param prefix The prefix to resolve.
+       *
+       * @returns The namespace URI or ``undefined`` if the prefix is not defined.
+       */
+      resolve(prefix) {
+        var _a, _b;
+        let uri = this.topNS[prefix];
+        if (uri !== void 0)
+          return uri;
+        let { tags } = this;
+        for (let index = tags.length - 1; index >= 0; index--)
+          if (uri = tags[index].ns[prefix], uri !== void 0)
+            return uri;
+        return uri = this.ns[prefix], uri !== void 0 ? uri : (_b = (_a = this.opt).resolvePrefix) === null || _b === void 0 ? void 0 : _b.call(_a, prefix);
+      }
+      /**
+       * Parse a qname into its prefix and local name parts.
+       *
+       * @param name The name to parse
+       *
+       * @returns
+       */
+      qname(name) {
+        let colon = name.indexOf(":");
+        if (colon === -1)
+          return { prefix: "", local: name };
+        let local = name.slice(colon + 1), prefix = name.slice(0, colon);
+        return (prefix === "" || local === "" || local.includes(":")) && this.fail(`malformed name: ${name}.`), { prefix, local };
+      }
+      processAttribsNS() {
+        var _a;
+        let { attribList } = this, tag2 = this.tag;
+        {
+          let { prefix, local } = this.qname(tag2.name);
+          tag2.prefix = prefix, tag2.local = local;
+          let uri = tag2.uri = (_a = this.resolve(prefix)) !== null && _a !== void 0 ? _a : "";
+          prefix !== "" && (prefix === "xmlns" && this.fail('tags may not have "xmlns" as prefix.'), uri === "" && (this.fail(`unbound namespace prefix: ${JSON.stringify(prefix)}.`), tag2.uri = prefix));
+        }
+        if (attribList.length === 0)
+          return;
+        let { attributes: attributes2 } = tag2, seen = /* @__PURE__ */ new Set();
+        for (let attr of attribList) {
+          let { name, prefix, local } = attr, uri, eqname;
+          prefix === "" ? (uri = name === "xmlns" ? XMLNS_NAMESPACE : "", eqname = name) : (uri = this.resolve(prefix), uri === void 0 && (this.fail(`unbound namespace prefix: ${JSON.stringify(prefix)}.`), uri = prefix), eqname = `{${uri}}${local}`), seen.has(eqname) && this.fail(`duplicate attribute: ${eqname}.`), seen.add(eqname), attr.uri = uri, attributes2[name] = attr;
+        }
+        this.attribList = [];
+      }
+      processAttribsPlain() {
+        let { attribList } = this, attributes2 = this.tag.attributes;
+        for (let { name, value } of attribList)
+          attributes2[name] !== void 0 && this.fail(`duplicate attribute: ${name}.`), attributes2[name] = value;
+        this.attribList = [];
+      }
+      /**
+       * Handle a complete open tag. This parser code calls this once it has seen
+       * the whole tag. This method checks for well-formeness and then emits
+       * ``onopentag``.
+       */
+      openTag() {
+        var _a;
+        this.processAttribs();
+        let { tags } = this, tag2 = this.tag;
+        tag2.isSelfClosing = !1, (_a = this.openTagHandler) === null || _a === void 0 || _a.call(this, tag2), tags.push(tag2), this.state = S_TEXT, this.name = "";
+      }
+      /**
+       * Handle a complete self-closing tag. This parser code calls this once it has
+       * seen the whole tag. This method checks for well-formeness and then emits
+       * ``onopentag`` and ``onclosetag``.
+       */
+      openSelfClosingTag() {
+        var _a, _b, _c;
+        this.processAttribs();
+        let { tags } = this, tag2 = this.tag;
+        tag2.isSelfClosing = !0, (_a = this.openTagHandler) === null || _a === void 0 || _a.call(this, tag2), (_b = this.closeTagHandler) === null || _b === void 0 || _b.call(this, tag2), (this.tag = (_c = tags[tags.length - 1]) !== null && _c !== void 0 ? _c : null) === null && (this.closedRoot = !0), this.state = S_TEXT, this.name = "";
+      }
+      /**
+       * Handle a complete close tag. This parser code calls this once it has seen
+       * the whole tag. This method checks for well-formeness and then emits
+       * ``onclosetag``.
+       */
+      closeTag() {
+        let { tags, name } = this;
+        if (this.state = S_TEXT, this.name = "", name === "") {
+          this.fail("weird empty close tag."), this.text += "</>";
+          return;
+        }
+        let handler = this.closeTagHandler, l = tags.length;
+        for (; l-- > 0; ) {
+          let tag2 = this.tag = tags.pop();
+          if (this.topNS = tag2.ns, handler?.(tag2), tag2.name === name)
+            break;
+          this.fail("unexpected close tag.");
+        }
+        l === 0 ? this.closedRoot = !0 : l < 0 && (this.fail(`unmatched closing tag: ${name}.`), this.text += `</${name}>`);
+      }
+      /**
+       * Resolves an entity. Makes any necessary well-formedness checks.
+       *
+       * @param entity The entity to resolve.
+       *
+       * @returns The parsed entity.
+       */
+      parseEntity(entity) {
+        if (entity[0] !== "#") {
+          let defined = this.ENTITIES[entity];
+          return defined !== void 0 ? defined : (this.fail(this.isName(entity) ? "undefined entity." : "disallowed character in entity name."), `&${entity};`);
+        }
+        let num = NaN;
+        return entity[1] === "x" && /^#x[0-9a-f]+$/i.test(entity) ? num = parseInt(entity.slice(2), 16) : /^#[0-9]+$/.test(entity) && (num = parseInt(entity.slice(1), 10)), this.isChar(num) ? String.fromCodePoint(num) : (this.fail("malformed character entity."), `&${entity};`);
+      }
+    };
+    exports.SaxesParser = SaxesParser2;
+  }
+});
+
+// src/favicon-svg.mjs
+var import_saxes = __toESM(require_saxes(), 1), ns = "http://www.w3.org/2000/svg", words = (s) => new Set(s.split(" ")), shapes = words("path rect circle ellipse line polyline polygon"), elements = words("svg g defs clipPath mask linearGradient radialGradient stop path rect circle ellipse line polyline polygon"), definitions = words("defs clipPath mask linearGradient radialGradient"), attributes = words("id width height viewBox preserveAspectRatio x y x1 x2 y1 y2 rx ry cx cy r fx fy fr d points transform fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity color vector-effect clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity"), escape = (s) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), fragment = /^url\(#[\w.:-]+\)$/;
+function staticSVG(bytes) {
+  try {
+    let xml = new TextDecoder("utf-8", { fatal: !0 }).decode(bytes), reader = new import_saxes.SaxesParser({ xmlns: !0 }), output = [], root = !1, drawn = !1, depth = 0, skip = 0, count = 0, hiddenAt = 0;
+    return reader.on("doctype", () => {
+      throw Error("SVG doctype");
+    }), reader.on("opentag", ({ local, uri, attributes: attrs }) => {
+      if (++depth > 24 || ++count > 256) throw Error("SVG complexity");
+      if (!root) {
+        if (local !== "svg" || uri && uri !== ns) throw Error("Not SVG");
+        root = !0;
+      }
+      if (skip) {
+        skip++;
+        return;
+      }
+      if (uri && uri !== ns || !elements.has(local)) {
+        skip = 1;
+        return;
+      }
+      !hiddenAt && definitions.has(local) && (hiddenAt = depth), !hiddenAt && shapes.has(local) && (drawn = !0);
+      let tag2 = `<${local}`;
+      depth === 1 && (tag2 += ` xmlns="${ns}"`);
+      for (let { local: name, uri: attrNS, value } of Object.values(attrs))
+        attrNS || !attributes.has(name) || (name === "clip-path" || name === "mask") && value !== "none" && !fragment.test(value) || /url\s*\(/i.test(value) && !fragment.test(value) || /[\\;{}\u0000-\u0008\u000b-\u001f]/u.test(value) || value.includes("/*") || (tag2 += ` ${name}="${escape(value)}"`);
+      output.push(tag2 + ">");
+    }), reader.on("closetag", ({ local }) => {
+      depth === hiddenAt && (hiddenAt = 0), depth--, skip ? skip-- : output.push(`</${local}>`);
+    }), reader.write(xml).close(), drawn ? new TextEncoder().encode(output.join("")) : null;
+  } catch {
+    return null;
+  }
+}
 
 // src/link-indicators.mjs
+var ICON_MAX = 32 * 1024, HTML_MAX = 64 * 1024, MANIFEST_MAX = 16 * 1024, ICON_REQUEST_LIMIT = 13, EXTERNAL_REQUEST_BUDGET = 48, BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36", REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]), MAX_ICONS_PER_RUN = 3, MAX_CHECKS_PER_RUN = 9, MAX_PROBES = 18, ICON_TTL = 3600 * 24 * 14, NEGATIVE_TTL = 3600 * 24 * 2, STALE_AFTER = 5400;
 function targetURL(raw) {
   try {
     let url = new URL(raw), h = url.hostname;
@@ -64,28 +1403,34 @@ function publicIPv4(text) {
 function publicIPv6(ip) {
   return /^[23][0-9a-f]{3}:/i.test(ip) && !/^2001:(?:0*:|db8:)|^2002:|^3fff:/i.test(ip);
 }
-async function bounded(response, max) {
+async function bounded(response, max, keepPrefix = !1) {
   if (!response.body) return null;
-  if (Number(response.headers.get("content-length")) > max)
+  if (!keepPrefix && Number(response.headers.get("content-length")) > max)
     return await response.body.cancel(), null;
   let reader = response.body.getReader(), chunks = [], size = 0;
   for (; ; ) {
     let { done, value } = await reader.read();
     if (done) break;
-    if (size += value.byteLength, size > max)
-      return await reader.cancel(), null;
-    chunks.push(value);
+    if (value.byteLength > max - size) {
+      if (await reader.cancel(), !keepPrefix) return null;
+      chunks.push(value.subarray(0, max - size)), size = max;
+      break;
+    }
+    if (size += value.byteLength, chunks.push(value), keepPrefix && size === max) {
+      await reader.cancel();
+      break;
+    }
   }
   let bytes = new Uint8Array(size), offset = 0;
   for (let chunk of chunks)
     bytes.set(chunk, offset), offset += chunk.byteLength;
   return bytes;
 }
-async function publicDNS(host, request = fetch) {
+async function publicDNS(host, request = fetch, deadline) {
   let attempts = await Promise.all(["A", "AAAA"].map(async (type, i) => {
     let url = new URL("https://cloudflare-dns.com/dns-query");
     url.searchParams.set("name", host), url.searchParams.set("type", type);
-    let r = await request(url, { headers: { accept: "application/dns-json" }, redirect: "manual", signal: AbortSignal.timeout(2200) });
+    let r = await request(url, { headers: { accept: "application/dns-json" }, redirect: "manual", signal: deadline ? AbortSignal.any([deadline, AbortSignal.timeout(2200)]) : AbortSignal.timeout(2200) });
     if (!r.ok) throw Error("DNS unavailable");
     let bytes = await bounded(r, 12e3);
     if (!bytes) throw Error("DNS response unavailable");
@@ -116,42 +1461,116 @@ var starts = (bytes, ...values) => values.every((n, i) => bytes[i] === n);
 function rasterType(bytes) {
   return bytes?.length ? starts(bytes, 137, 80, 78, 71, 13, 10, 26, 10) ? "image/png" : starts(bytes, 0, 0, 1, 0) ? "image/vnd.microsoft.icon" : starts(bytes, 255, 216, 255) ? "image/jpeg" : starts(bytes, 71, 73, 70, 56) ? "image/gif" : starts(bytes, 82, 73, 70, 70) && starts(bytes.subarray(8), 87, 69, 66, 80) ? "image/webp" : null : null;
 }
-async function fetchIcon(origin, request = fetch, dns = publicDNS) {
+function assetURL(raw, base) {
+  if (typeof raw != "string" || !raw.trim() || raw.length > 2048) return null;
   try {
-    let start = new URL(origin);
-    if (!await dns(start.hostname, request)) return null;
-    let signal = AbortSignal.timeout(5500), getIcon = async (url) => {
-      let r = await fetchExternal(url, request, "GET", signal);
-      if (!r.ok || !(r.headers.get("content-type") || "").match(/^(?:image\/(?:png|x-png|x-icon|vnd\.microsoft\.icon|jpeg|gif|webp)|application\/octet-stream)(?:;|$)/i))
-        return await r.body?.cancel(), null;
-      let bytes = await bounded(r, 32768), mime = rasterType(bytes);
-      return mime ? { bytes, mime } : null;
-    }, direct = await getIcon(new URL("/favicon.ico", start));
-    if (direct) return direct;
-    let page = await fetchExternal(start, request, "GET", signal);
-    if (!page.ok || !(page.headers.get("content-type") || "").startsWith("text/html"))
-      return await page.body?.cancel(), null;
-    let reader = page.body?.getReader();
-    if (!reader) return null;
-    let decoder2 = new TextDecoder(), html = "", size = 0;
-    for (; ; ) {
-      let { done, value } = await reader.read();
-      if (done) break;
-      let slice = value.subarray(0, 32768 - size);
-      if (size += slice.length, html += decoder2.decode(slice, { stream: !0 }), size >= 32768 || /<\/head\s*>/i.test(html)) {
-        await reader.cancel();
-        break;
-      }
-    }
-    let href;
-    if (await new HTMLRewriter().on("link[rel][href]", { element(e) {
-      !href && e.getAttribute("rel")?.toLowerCase().split(/\s+/).includes("icon") && (href = e.getAttribute("href"));
-    } }).transform(new Response(html, { headers: { "content-type": "text/html" } })).arrayBuffer(), !href) return null;
-    let icon = new URL(href, start);
-    return icon.origin !== start.origin || icon.username || icon.password || icon.pathname === "/favicon.ico" ? null : (icon.hash = "", await getIcon(icon));
+    let url = new URL(raw, base);
+    return targetURL(url.href) ? (url.hash = "", url) : null;
   } catch {
     return null;
   }
+}
+var media = (r) => (r.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase(), accept = { page: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1", manifest: "application/manifest+json,application/json;q=0.9,*/*;q=0.1", icon: "image/svg+xml,image/png,image/webp,image/*;q=0.8,*/*;q=0.1" };
+function iconScore({ url, type, sizes, kind }) {
+  let ext = url.pathname.split(".").pop().toLowerCase(), svg = type === "image/svg+xml" || ext === "svg" || ext === "svgz", dims = String(sizes || "").toLowerCase().split(/\s+/).map((v) => {
+    let m = /^(\d{1,5})x(\d{1,5})$/.exec(v);
+    return m ? Math.min(Number(m[1]), Number(m[2])) : 0;
+  }), size = Math.max(0, ...dims), png = type === "image/png" || ext === "png";
+  return (svg ? 500 : size >= 64 ? png ? 400 : 350 : size === 0 ? kind === "apple" ? 325 : png ? 305 : 300 : 200 + size) + (kind === "icon" ? 10 : kind === "mask" ? -400 : 0);
+}
+async function pageLinks(response) {
+  let bytes = await bounded(response, HTML_MAX, !0);
+  if (!bytes) return { icons: [] };
+  let icons = [], manifest, base, inBody = !1;
+  return await new HTMLRewriter().on("body", { element() {
+    inBody = !0;
+  } }).on("base[href]", { element(e) {
+    !inBody && !base && (base = e.getAttribute("href"));
+  } }).on("link[rel][href]", { element(e) {
+    if (inBody) return;
+    let rel = e.getAttribute("rel").toLowerCase().trim().split(/\s+/), href = e.getAttribute("href");
+    if (rel.includes("manifest")) {
+      manifest || (manifest = href);
+      return;
+    }
+    let kind = rel.includes("icon") ? "icon" : rel.some((x) => x === "apple-touch-icon" || x === "apple-touch-icon-precomposed") ? "apple" : rel.includes("mask-icon") ? "mask" : null;
+    kind && icons.length < 32 && icons.push({ href, kind, type: e.getAttribute("type") || "", sizes: e.getAttribute("sizes") || "" });
+  } }).transform(new Response(bytes, { headers: { "content-type": "text/html; charset=utf-8" } })).arrayBuffer(), { icons, manifest, base };
+}
+async function fetchIcon(origin, request = fetch, dns = publicDNS, requestLimit = ICON_REQUEST_LIMIT) {
+  let start = assetURL(origin);
+  if (!start) return null;
+  let deadline = AbortSignal.timeout(6500), hosts = /* @__PURE__ */ new Map(), remaining = requestLimit, limited = (url, options) => {
+    if (remaining <= 0) throw Error("Favicon request budget");
+    return remaining--, request(url, options);
+  }, get = async (url, kind) => {
+    let visited = /* @__PURE__ */ new Set(), signal = AbortSignal.any([deadline, AbortSignal.timeout(3e3)]), reserve = kind === "manifest" ? 1 : 0;
+    for (let hops = 0; url && hops <= 3 && !signal.aborted && remaining > reserve; hops++) {
+      if (visited.has(url.href)) return null;
+      if (visited.add(url.href), !hosts.has(url.hostname)) {
+        if (remaining < reserve + 3) return null;
+        hosts.set(url.hostname, await dns(url.hostname, limited, signal).catch(() => !1));
+      }
+      if (!hosts.get(url.hostname) || signal.aborted || remaining <= reserve) return null;
+      let response = await limited(url, { method: "GET", redirect: "manual", signal, headers: { accept: accept[kind], "user-agent": BROWSER_UA } });
+      if (response.ok) return { response, url };
+      await response.body?.cancel(), url = REDIRECTS.has(response.status) ? assetURL(response.headers.get("location"), url) : null;
+    }
+    return null;
+  }, safely = async (fn) => {
+    try {
+      return await fn();
+    } catch {
+      return null;
+    }
+  }, hit = await safely(() => get(start, "page")), candidates = [], pageBase = start;
+  if (hit) {
+    pageBase = hit.url;
+    let { response, url } = hit;
+    if (["text/html", "application/xhtml+xml"].includes(media(response))) {
+      let links = await safely(() => pageLinks(response));
+      if (links) {
+        let base = assetURL(links.base, url) || url;
+        for (let icon of links.icons) {
+          let asset = assetURL(icon.href, base);
+          asset && candidates.push({ ...icon, url: asset });
+        }
+        let manifest = assetURL(links.manifest, base);
+        manifest && remaining > 1 && await safely(async () => {
+          let result = await get(manifest, "manifest");
+          if (!result) return;
+          let bytes = await bounded(result.response, MANIFEST_MAX);
+          if (!bytes) return;
+          let data = JSON.parse(new TextDecoder().decode(bytes));
+          if (Array.isArray(data?.icons)) for (let icon of data.icons.slice(0, 32)) {
+            let asset = assetURL(icon?.src, result.url);
+            asset && candidates.push({ url: asset, kind: "manifest", type: typeof icon.type == "string" ? icon.type : "", sizes: typeof icon.sizes == "string" ? icon.sizes : "" });
+          }
+        });
+      }
+    } else await safely(() => response.body?.cancel());
+  }
+  candidates.sort((a, b) => iconScore(b) - iconScore(a));
+  let unique = [...new Map(candidates.map(({ url }) => [url.href, url])).values()], fallback = new URL("/favicon.ico", pageBase), original = new URL("/favicon.ico", start), queue = [...unique.slice(0, 4), fallback, original], tried = /* @__PURE__ */ new Set();
+  for (let url of queue) {
+    if (remaining <= 0 || deadline.aborted) break;
+    if (tried.has(url.href)) continue;
+    tried.add(url.href);
+    let icon = await safely(async () => {
+      let hit2 = await get(url, "icon");
+      if (!hit2) return null;
+      let type = media(hit2.response);
+      if (type && !type.startsWith("image/") && !["application/octet-stream", "text/plain", "application/xml", "text/xml"].includes(type))
+        return await hit2.response.body?.cancel(), null;
+      let bytes = await bounded(hit2.response, ICON_MAX), mime = rasterType(bytes);
+      if (mime) return { bytes, mime };
+      if (!bytes?.length || !["", "image/svg+xml", "application/octet-stream", "text/plain", "application/xml", "text/xml"].includes(type)) return null;
+      let svg = staticSVG(bytes);
+      return svg && svg.byteLength <= ICON_MAX ? { bytes: svg, mime: "image/svg+xml" } : null;
+    });
+    if (icon) return icon;
+  }
+  return null;
 }
 async function updateIndicators(env, stamp = Math.floor(Date.now() / 1e3), request = fetch) {
   let [{ results: links }, { results: cache2 }, { results: checks }] = await env.DB.batch([
@@ -168,16 +1587,16 @@ async function updateIndicators(env, stamp = Math.floor(Date.now() / 1e3), reque
   }
   let iconJobs = [...publicOrigins].filter((origin) => {
     let hit = icons.get(origin);
-    return !hit || hit.checked_at + (hit.mime ? 1209600 : 172800) <= stamp;
-  }).sort((a, b) => (icons.get(a)?.checked_at ?? 0) - (icons.get(b)?.checked_at ?? 0)).slice(0, 3);
+    return !hit || hit.checked_at + (hit.mime ? ICON_TTL : NEGATIVE_TTL) <= stamp;
+  }).sort((a, b) => (icons.get(a)?.checked_at ?? 0) - (icons.get(b)?.checked_at ?? 0)).slice(0, MAX_ICONS_PER_RUN);
   jobs.sort((a, b) => a.stamp - b.stamp);
-  let stores = [], work = jobs.slice(0, 9).map((job) => async () => {
+  let checkCount = Math.min(jobs.length, MAX_CHECKS_PER_RUN), requestLimit = Math.min(ICON_REQUEST_LIMIT, Math.floor((EXTERNAL_REQUEST_BUDGET - 3 * checkCount) / Math.max(1, iconJobs.length))), stores = [], work = jobs.slice(0, checkCount).map((job) => async () => {
     let result = await checkLink(job.url, request);
     stores.push(env.DB.prepare(`INSERT INTO bookmark_health(bookmark_id,target,status,checked_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND check_enabled=1)
       ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at WHERE excluded.checked_at>=bookmark_health.checked_at`).bind(job.id, job.url.href, result, stamp, job.id));
   });
   for (let origin of iconJobs) work.push(async () => {
-    let icon = await fetchIcon(origin, request);
+    let icon = await fetchIcon(origin, request, publicDNS, requestLimit);
     stores.push(env.DB.prepare(`INSERT INTO favicon_cache(origin,mime,bytes,checked_at) VALUES(?,?,?,?)
       ON CONFLICT(origin) DO UPDATE SET mime=excluded.mime,bytes=excluded.bytes,checked_at=excluded.checked_at WHERE excluded.checked_at>=favicon_cache.checked_at`).bind(origin, icon?.mime ?? null, icon?.bytes?.buffer ?? null, stamp));
   });
@@ -1594,7 +3013,7 @@ async function favicon(request, env, id) {
   let row = await env.DB.prepare("SELECT url FROM bookmarks WHERE id=? AND visibility='public'").bind(id).first(), url = targetURL(row?.url);
   url || fail(404, "\u6CA1\u6709\u56FE\u6807\u3002");
   let icon = await env.DB.prepare("SELECT mime,bytes FROM favicon_cache WHERE origin=? AND mime IS NOT NULL").bind(url.origin).first();
-  return icon?.bytes || fail(404, "\u6CA1\u6709\u56FE\u6807\u3002"), new Response(request.method === "HEAD" ? null : Uint8Array.from(icon.bytes), { headers: { ...security, "Content-Type": icon.mime, "Cache-Control": "private, max-age=86400", "Cross-Origin-Resource-Policy": "same-origin" } });
+  return icon?.bytes || fail(404, "\u6CA1\u6709\u56FE\u6807\u3002"), new Response(request.method === "HEAD" ? null : Uint8Array.from(icon.bytes), { headers: { ...security, "Content-Type": icon.mime, "Content-Security-Policy": "sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'", "Cache-Control": "private, max-age=86400", "Cross-Origin-Resource-Policy": "same-origin" } });
 }
 async function api(request, env, url, settings) {
   let { method } = request, path = url.pathname;
@@ -1620,7 +3039,7 @@ async function api(request, env, url, settings) {
     let [{ results }, { results: cached }, { results: health }] = await env.DB.batch([
       statement,
       env.DB.prepare("SELECT origin FROM favicon_cache WHERE mime IS NOT NULL"),
-      env.DB.prepare("SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?").bind(epoch2() - 5400)
+      env.DB.prepare("SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?").bind(epoch2() - STALE_AFTER)
     ]), icons = new Set(cached.map((x) => x.origin)), checks = new Map(health.map((x) => [x.bookmark_id, x])), bookmarks = results.map((row) => {
       let out = represent(row, owner), link = targetURL(row.url);
       if (row.visibility === "public" && link && icons.has(link.origin) && (out.favicon = `/api/favicon/${row.id}`), row.check_enabled && (owner || row.visibility === "public")) {
@@ -1644,7 +3063,7 @@ async function api(request, env, url, settings) {
   if (path === "/api/bookmarks" && method === "POST") {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
     let body = await readJSON(request), values = validate(body), check = checkSetting(body) ?? 0, id = crypto.randomUUID(), now2 = epoch2();
-    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${18})`).bind(id, ...values, now2, now2, check, byteLen(values), check).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), json({ id }, 201);
+    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id, ...values, now2, now2, check, byteLen(values), check).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), json({ id }, 201);
   }
   if (path.startsWith("/api/bookmarks/") && ["PUT", "DELETE"].includes(method)) {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
@@ -1653,7 +3072,7 @@ async function api(request, env, url, settings) {
     let result;
     if (method === "PUT") {
       let body = await readJSON(request), values = validate(body), check = checkSetting(body);
-      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${18})`).bind(values[3], values[6], ...values, targetURL(values[1]) ? check : 0, epoch2(), id, id, byteLen(values), check).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002");
+      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[3], values[6], ...values, targetURL(values[1]) ? check : 0, epoch2(), id, id, byteLen(values), check).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002");
     } else
       result = await env.DB.prepare("DELETE FROM bookmarks WHERE id = ?").bind(id).run();
     return result.meta.changes || fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u4E66\u7B7E\u3002"), json({ id });

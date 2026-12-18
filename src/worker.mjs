@@ -317,7 +317,7 @@ async function favicon(request,env,id){
   if(!url)fail(404,'没有图标。');
   const icon=await env.DB.prepare('SELECT mime,bytes FROM favicon_cache WHERE origin=? AND mime IS NOT NULL').bind(url.origin).first();
   if(!icon?.bytes)fail(404,'没有图标。');
-  return new Response(request.method==='HEAD'?null:Uint8Array.from(icon.bytes),{headers:{...security,'Content-Type':icon.mime,'Cache-Control':'private, max-age=86400','Cross-Origin-Resource-Policy':'same-origin'}});
+  return new Response(request.method==='HEAD'?null:Uint8Array.from(icon.bytes),{headers:{...security,'Content-Type':icon.mime,'Content-Security-Policy':"sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'",'Cache-Control':'private, max-age=86400','Cross-Origin-Resource-Policy':'same-origin'}});
 }
 async function api(request, env, url, settings) {
   const {method} = request;

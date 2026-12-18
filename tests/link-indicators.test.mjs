@@ -7,6 +7,7 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {checkLink,fetchIcon,publicDNS,publicIPv4,rasterType,targetURL,updateIndicators} from '../src/link-indicators.mjs';
 const png=await readFile('public/pwa-192.png');
 const image=()=>new Response(png,{headers:{'content-type':'image/png'}});
+const svg='<svg viewBox="0 0 64 64" width="64" height="64"><rect width="64" height="64" fill="#226699" /></svg>';
 function fakeNetwork(events){
   return async(input,options)=>{
     const url=new URL(input);
@@ -17,8 +18,12 @@ function fakeNetwork(events){
       const host=url.searchParams.get('name');
       return Response.json({Status:0,Answer:rr==='A'?[{type:1,data:host==='blocked.demo.site'?'192.168.1.4':'93.184.216.34'}]:[]});
     }
-    assert.equal(options.headers,undefined);
-    if(url.pathname==='/favicon.ico')return image();
+    if(options.method==='HEAD')assert.equal(options.headers,undefined);
+    if(url.pathname==='/favicon.ico'){
+      if(url.hostname==='down.demo.site')return new Response(svg,{headers:{'content-type':'image/svg+xml'}});
+      if(url.hostname==='no-icon.demo.site')return new Response(null,{status:404});
+      return image();
+    }
     if(options.method==='HEAD'&&url.hostname==='down.demo.site')return new Response(null,{status:503});
     if(options.method==='HEAD'&&url.hostname==='ok.demo.site')return new Response(null,{status:302,headers:{Location:'https://other.site/redirected'}});
     return new Response(null,{status:404});
@@ -66,6 +71,7 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
     const duplicate=await create({...options,title:'Same origin',url:'https://ok.demo.site/other',statusEnabled:false});assert.equal(duplicate.status,201);
     const down=await create({...options,title:'Fixture status down',url:'https://down.demo.site/' });assert.equal(down.status,201);
     const privateItem=await create({...options,title:'Private only',url:'https://private.demo.site/',visibility:'private',statusEnabled:false});assert.equal(privateItem.status,201);
+    const noIcon=await create({...options,title:'No icon',url:'https://no-icon.demo.site/',statusEnabled:false});assert.equal(noIcon.status,201);
     assert.equal((await create({...options,url:'https://127.0.0.1/health'})).status,422);
     const now=Math.floor(Date.now()/1000), events=[];
     await updateIndicators({DB:db},now,fakeNetwork(events));
@@ -74,10 +80,21 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
     const checked=events.length;
     await updateIndicators({DB:db},now+60,fakeNetwork(events));assert.equal(events.length,checked);
     const status=await (await mf.dispatchFetch('http://localhost/api/bookmarks')).json();
-    assert.equal(status.bookmarks.length,3);assert.equal(status.bookmarks.find(b=>b.id===a.id).status,'up');assert.equal(status.bookmarks.find(b=>b.id===down.id).status,'down');
+    assert.equal(status.bookmarks.length,4);assert.equal(status.bookmarks.find(b=>b.id===a.id).status,'up');assert.equal(status.bookmarks.find(b=>b.id===down.id).status,'down');
     assert.equal(status.bookmarks.find(b=>b.id===duplicate.id).status,undefined);
     const asset=await mf.dispatchFetch('http://localhost'+status.bookmarks.find(b=>b.id===a.id).favicon);assert.equal(asset.status,200,await asset.clone().text());
     assert.deepEqual(Buffer.from(await asset.arrayBuffer()),png);
+    const svgURL='http://localhost'+status.bookmarks.find(b=>b.id===down.id).favicon;
+    const servedSVG=await mf.dispatchFetch(svgURL);
+    assert.equal(servedSVG.status,200);assert.equal(servedSVG.headers.get('content-type'),'image/svg+xml');
+    assert.equal(servedSVG.headers.get('x-content-type-options'),'nosniff');
+    assert.equal(servedSVG.headers.get('cross-origin-resource-policy'),'same-origin');
+    assert.match(servedSVG.headers.get('content-security-policy'),/^sandbox; default-src 'none'/);
+    assert.match(await servedSVG.text(),/<rect /);
+    const heads=await mf.dispatchFetch(svgURL,{method:'HEAD'});
+    assert.equal(heads.headers.get('content-type'),'image/svg+xml');assert.equal(await heads.text(),'');
+    assert.equal(status.bookmarks.find(b=>b.id===noIcon.id).favicon,undefined);
+    assert.equal(events.length,checked);
     assert.equal((await mf.dispatchFetch('http://localhost/api/favicon/'+privateItem.id)).status,404);
     for(const width of [1360,390]){
       const page=await browser.newPage({viewport:{width,height:850},isMobile:width===390,hasTouch:width===390});
@@ -85,6 +102,9 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
       page.setDefaultTimeout(5000);await page.goto(base,{waitUntil:'domcontentloaded',timeout:6000});await page.locator(`[data-id="${a.id}"] img.favicon.ready`).waitFor();
       await page.getByText('在线',{exact:true}).waitFor();await page.getByText('无法访问',{exact:true}).waitFor();
       assert.equal(await page.locator(`[data-id="${a.id}"] img.favicon.ready`).evaluate(el=>el.naturalWidth),192);
+      const vector=page.locator(`[data-id="${down.id}"] img.favicon.ready`);await vector.waitFor();
+      assert.equal(await vector.evaluate(el=>el.naturalWidth),64);
+      assert.equal(await page.locator(`[data-id="${noIcon.id}"] .badge`).textContent(),'N');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       if(process.env.WAYMARK_SHOTS)await page.screenshot({path:`${process.env.WAYMARK_SHOTS}/link-indicators-${width}.png`});
       if(width===390){

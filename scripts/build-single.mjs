@@ -17,7 +17,7 @@ async function walk(dir,prefix=''){
   }
 }
 await walk('public');
-const notices=await Promise.all(['node_modules/jose/LICENSE.md','notices/primer-octicons-LICENSE.txt'].map(f=>readFile(f,'utf8')));
+const notices=await Promise.all(['node_modules/jose/LICENSE.md','notices/primer-octicons-LICENSE.txt','notices/saxes-LICENSE.txt','node_modules/xmlchars/LICENSE'].map(f=>readFile(f,'utf8')));
 const banner=['WayMark dashboard bundle. Built from project source with npm run build:single.',...notices].join('\n\n');
 await mkdir('dist',{recursive:true});
 await build({entryPoints:['src/single-entry.mjs'],outfile:'dist/waymark-single-file.js',format:'esm',platform:'browser',target:'es2022',bundle:true,minifySyntax:true,minifyWhitespace:false,legalComments:'inline',banner:{js:`/*\n${banner.replaceAll('*/','* /')}\n*/`},plugins:[{name:'embedded-assets',setup(build){build.onResolve({filter:/^waymark:embedded-assets$/},args=>({path:args.path,namespace:'waymark-assets'}));build.onLoad({filter:/.*/,namespace:'waymark-assets'},()=>({contents:`export default ${JSON.stringify(files)};`,loader:'js'}));}}]});
