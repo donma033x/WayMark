@@ -4326,7 +4326,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
     <section class="hero" aria-labelledby="title">
       <div class="hero-content">
       <span class="hero-mark" aria-hidden="true"><img src="/hero-mark-light.png" alt="" width="224" height="224"><img src="/hero-mark-dark.png" alt="" width="224" height="224"></span>
-      <h1 id="title"><span class="hero-title-part">\u8DEF\u6807\xB7\u5728\u65F7\u91CE\u4E2D\uFF0C</span><wbr><span class="hero-title-part">\u5B89\u9759\u5B88\u671B</span></h1>
+      <h1 id="title"><span class="hero-title-part">\u8DEF\u6807<span class="hero-title-dot">\xB7</span>\u5728\u65F7\u91CE\u4E2D<span class="hero-title-comma">\uFF0C</span></span><wbr><span class="hero-title-part">\u5B89\u9759\u5B88\u671B</span></h1>
       <button id="palette-open" class="palette-launch" type="button" aria-haspopup="dialog" aria-controls="filter-dialog" aria-expanded="false" disabled>
         <span id="palette-launch-icon" class="palette-launch-icon" aria-hidden="true"></span><span class="palette-launch-copy"><strong>\u641C\u7D22\u4E66\u7B7E\u3001\u5206\u7EC4\u6216\u6807\u7B7E</strong><small>\u67E5\u627E \xB7 \u7B5B\u9009 \xB7 \u76F4\u63A5\u6253\u5F00</small></span><kbd aria-hidden="true">\u2318 K</kbd><span class="palette-mobile-arrow" aria-hidden="true">\u2197</span>
       </button></div>
@@ -4459,7 +4459,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 </div></dialog>
 <noscript><p class="empty">\u542F\u7528 JavaScript \u53EF\u641C\u7D22\u3001\u7B5B\u9009\u548C\u7BA1\u7406\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"4f5a1cf73171636ff469e2dec71d2f744bc736dfb859fa07b17d7b588c8b1238"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"43c833d4e322590dda6690dd82d6f27c96609c7b133e9edc0db96b29a7f546a0"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;
@@ -4760,10 +4760,12 @@ export function sharedDraft({url='',text='',title='',mode=''}){
 }
 
 html[data-theme-pack] .hero{justify-content:center;min-height:0}
-html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23px,4.5vw,47px) 22px;display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px 22px;text-align:left}
+html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23px,4.5vw,47px) 22px;display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px 29px;text-align:left}
 .hero .hero-content .palette-launch{width:100%;margin:0}
 .hero h1#title{font-size:clamp(29px,3.65vw,47px);max-width:100%;margin:0;grid-column:2}
 .hero-title-part{white-space:nowrap}
+.hero-title-dot{margin-inline:.22em}
+.hero-title-comma{margin-inline-start:-.14em;margin-inline-end:-.38em}
 .hero-mark{position:relative;grid-column:1;grid-row:1 / span 2;min-width:0}
 .hero-mark img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
 .hero-mark img+img,[data-theme="dark"] .hero-mark img:first-child{display:none}
@@ -4773,7 +4775,7 @@ html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23
  [data-theme="auto"] .hero-mark img+img{display:block}
 }
 @media(max-width:720px){
- html[data-theme-pack] .hero .hero-content{width:min(100%,560px);padding:22px clamp(12px,4vw,23px);grid-template-columns:clamp(78px,24vw,112px) minmax(0,1fr);gap:8px clamp(8px,3vw,15px)}
+ html[data-theme-pack] .hero .hero-content{width:min(100%,560px);padding:22px clamp(12px,4vw,23px);grid-template-columns:clamp(78px,24vw,112px) minmax(0,1fr);gap:8px clamp(9px,3.55vw,17px)}
  .hero h1#title{font-size:clamp(17px,4.9vw,26px)}
  .hero .hero-content .palette-launch{gap:7px;padding-inline:7px;min-width:0}
  .hero .palette-launch-copy strong{font-size:12px}
@@ -4781,7 +4783,7 @@ html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23
 @media(max-width:365px){
  .hero .palette-mobile-arrow{display:none}
 }
-`, "text/css; charset=utf-8", '"375326da99f24648f88cd2a1bfee80e605b868bbf6cace92f61ceb91ac4503ef"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+`, "text/css; charset=utf-8", '"15bad27c29ffa6cd9843dc9a0fdf9fe21cb6c6ac8b2afb0cd9d4bf3e4512e55c"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>
