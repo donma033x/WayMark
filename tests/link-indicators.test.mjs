@@ -56,6 +56,12 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
     const url=new URL(req.url);manualEvents.push(url.href);
     assert.equal(req.headers.get('cookie'),null);assert.equal(req.headers.get('referer'),null);
     if(url.hostname==='cloudflare-dns.com')return fakeNetwork([])(url,{redirect:'manual'});
+    if(url.hostname==='ok.demo.site'&&req.method==='HEAD')return new Response(null,{status:302,headers:{location:'https://other.demo.site/no-fetch'}});
+    if(url.hostname==='down.demo.site'&&req.method==='HEAD')return new Response(null,{status:503});
+    if(url.hostname==='private.demo.site'&&req.method==='HEAD')return new Response(null,{status:405});
+    if(url.hostname==='private.demo.site'&&req.method==='GET'){
+      assert.equal(req.headers.get('range'),'bytes=0-0');return new Response('x',{status:206});
+    }
     if(url.hostname==='ok.demo.site'&&url.pathname==='/favicon.ico'&&manualBody)return new Response(manualBody,{headers:{'content-type':'image/png'}});
     return new Response(null,{status:404});
   }}]}));
@@ -81,6 +87,16 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
     const privateItem=await create({...options,title:'Private only',url:'https://private.demo.site/',visibility:'private',statusEnabled:false});assert.equal(privateItem.status,201);
     const noIcon=await create({...options,title:'No icon',url:'https://no-icon.demo.site/',statusEnabled:false});assert.equal(noIcon.status,201);
     assert.equal((await create({...options,url:'https://127.0.0.1/health'})).status,422);
+    const beforePrivate=(await (await mf.dispatchFetch('http://localhost/api/bookmarks',{headers:{cookie}})).json()).bookmarks.find(b=>b.id===privateItem.id);
+    assert.equal(beforePrivate.status,undefined);
+    const enablePrivate=await mf.dispatchFetch('http://localhost/api/bookmarks/'+privateItem.id,{method:'PUT',headers:{origin:'http://localhost','content-type':'application/json',cookie},body:JSON.stringify({...options,title:'Private only',url:'https://private.demo.site/?secret=omitted',visibility:'private'})});
+    assert.equal(enablePrivate.status,200,await enablePrivate.clone().text());
+    const ownPrivate=(await (await mf.dispatchFetch('http://localhost/api/bookmarks',{headers:{cookie}})).json()).bookmarks.find(b=>b.id===privateItem.id);
+    assert.equal(ownPrivate.status,'up');assert.equal(ownPrivate.favicon,undefined);
+    assert.equal(manualEvents.filter(x=>x==='https://private.demo.site/').length,2);
+    assert.ok(!manualEvents.some(x=>x.includes('token=')||x.includes('secret=')||x.includes('other.demo.site')));
+    const probeEvents=manualEvents.length;
+
     const now=Math.floor(Date.now()/1000), events=[];
     await updateIndicators({DB:db},now,fakeNetwork(events));
     assert.equal(events.filter(x=>x.url==='https://ok.demo.site/favicon.ico').length,1);
@@ -109,7 +125,7 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
     assert.equal((await mf.dispatchFetch(assetURL,{method:'POST',headers:{origin:'http://localhost'}})).status,401);
     assert.equal((await mf.dispatchFetch(assetURL,{method:'POST',headers:{origin:'https://outside.demo.site',cookie}})).status,403);
     assert.equal((await mf.dispatchFetch('http://localhost/api/favicon/'+privateItem.id,{method:'POST',headers:{origin:'http://localhost',cookie}})).status,404);
-    assert.equal(manualEvents.length,0);
+    assert.equal(manualEvents.length,probeEvents);
     const refresh=async()=>{
       const r=await mf.dispatchFetch(assetURL,{method:'POST',headers:{origin:'http://localhost',cookie}});
       assert.equal(r.status,200,await r.clone().text());return r.json();
@@ -152,7 +168,7 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
         assert.match(await updated.getAttribute('src'),/\?v=[a-f0-9]{64}$/);
         assert.equal(await updated.evaluate(img=>img.naturalWidth),512);
         assert.equal(await page.locator(`[data-id="${duplicate.id}"] img.favicon.ready`).evaluate(img=>img.naturalWidth),512);
-        assert.ok(!manualEvents.some(url=>url.includes('unsaved.demo.site')||url.includes('token=')||url.includes('private.demo.site')));
+        assert.ok(!manualEvents.slice(probeEvents).some(url=>url.includes('unsaved.demo.site')||url.includes('token=')||url.includes('private.demo.site')));
 
       }
       await page.close();

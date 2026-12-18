@@ -4,7 +4,7 @@ const ICON_MAX=32*1024, HTML_MAX=64*1024, MANIFEST_MAX=16*1024;
 const ICON_REQUEST_LIMIT=13, EXTERNAL_REQUEST_BUDGET=48;
 const BROWSER_UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
 const REDIRECTS=new Set([301,302,303,307,308]);
-const MAX_ICONS_PER_RUN=3, MAX_CHECKS_PER_RUN=9;
+const MAX_ICONS_PER_RUN=3, MAX_CHECKS_PER_RUN=8;
 export const MAX_PROBES=18;
 export const ICON_TTL=60*60*24*7, NEGATIVE_TTL=60*60*24*2;
 export const ICON_REFRESH_CRON='7 * * * *';
@@ -65,13 +65,30 @@ export async function checkLink(target,request=fetch,dns=publicDNS){
   try{if(!await dns(target.hostname,request))return 'unknown';}
   catch{return 'unknown';}
   try{
-    const response=await fetchExternal(target,request,'HEAD',AbortSignal.timeout(3500));
+    const signal=AbortSignal.timeout(3500);
+    let response=await fetchExternal(target,request,'HEAD',signal);
     await response.body?.cancel();
-    if(response.status===405||response.status===501)return 'unknown';
+    if(response.status===405||response.status===501){
+      // Some services answer GET but reject HEAD. Do not download the page.
+      response=await request(target,{method:'GET',redirect:'manual',signal,headers:{range:'bytes=0-0'}});
+      await response.body?.cancel();
+      if(response.status===405||response.status===501)return 'unknown';
+    }
     // Authentication walls and redirects prove that the configured server answered.
     return response.status<400||[401,403].includes(response.status)?'up':response.status===429?'unknown':'down';
   }catch{return 'down';}
 }
+function statusWrite(db,job,result,stamp){
+  return db.prepare(`INSERT INTO bookmark_health(bookmark_id,target,status,checked_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND check_enabled=1 AND url=?)
+    ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at WHERE excluded.checked_at>=bookmark_health.checked_at`).bind(job.id,job.url.href,result,stamp,job.id,job.savedURL);
+}
+export async function checkBookmarkNow(db,id,savedURL,request=fetch){
+  const url=targetURL(savedURL);
+  if(!url)return;
+  const stamp=Math.floor(Date.now()/1000),result=await checkLink(url,request);
+  await statusWrite(db,{id,url,savedURL},result,stamp).run();
+}
+
 const starts=(bytes,...values)=>values.every((n,i)=>bytes[i]===n);
 export function rasterType(bytes){
   if(!bytes?.length)return null;
@@ -243,7 +260,7 @@ export async function updateIndicators(env,stamp=Math.floor(Date.now()/1000),req
     if(row.visibility==='public')publicOrigins.add(url.origin);
     if(!refreshCached&&row.check_enabled){
       const saved=health.get(row.id), last=saved?.target===url.href?saved.checked_at:0;
-      if(last+15*60<=stamp)jobs.push({id:row.id,url,stamp:last});
+      if(last+15*60<=stamp)jobs.push({id:row.id,url,savedURL:row.url,stamp:last});
     }
   }
   const iconJobs=[...publicOrigins].filter(origin=>{
@@ -253,12 +270,11 @@ export async function updateIndicators(env,stamp=Math.floor(Date.now()/1000),req
   jobs.sort((a,b)=>a.stamp-b.stamp);
   // Include the two DNS calls and every redirect in the Free-plan fetch budget.
   const checkCount=Math.min(jobs.length,MAX_CHECKS_PER_RUN);
-  const requestLimit=Math.min(ICON_REQUEST_LIMIT,Math.floor((EXTERNAL_REQUEST_BUDGET-3*checkCount)/Math.max(1,iconJobs.length)));
+  const requestLimit=Math.min(ICON_REQUEST_LIMIT,Math.floor((EXTERNAL_REQUEST_BUDGET-4*checkCount)/Math.max(1,iconJobs.length)));
   const stores=[];
   const work=jobs.slice(0,checkCount).map(job=>async()=>{
     const result=await checkLink(job.url,request);
-    stores.push(env.DB.prepare(`INSERT INTO bookmark_health(bookmark_id,target,status,checked_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND check_enabled=1)
-      ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at WHERE excluded.checked_at>=bookmark_health.checked_at`).bind(job.id,job.url.href,result,stamp,job.id));
+    stores.push(statusWrite(env.DB,job,result,stamp));
   });
   for(const origin of iconJobs)work.push(async()=>{
     const icon=await fetchIcon(origin,request,publicDNS,requestLimit);

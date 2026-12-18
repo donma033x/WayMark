@@ -1,4 +1,4 @@
-import {targetURL,updateIndicators,refreshBookmarkIcon,ICON_REFRESH_CRON,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
+import {targetURL,updateIndicators,checkBookmarkNow,refreshBookmarkIcon,ICON_REFRESH_CRON,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
 import {claimsList,grantMatch} from './access.mjs';
 import {allowLoginAttempt} from './login-limit.mjs';
 import {handleOIDC,oidcSettings,oidcIdentityKey} from './oidc.mjs';
@@ -384,7 +384,7 @@ async function api(request, env, url, settings) {
       }
       if(row.check_enabled&&(owner||row.visibility==='public')){
         const health=checks.get(row.id);
-        out.status=health?.target===link?.href?health?.status??'unknown':'unknown';
+        out.status=health?.target===link?.href&&health?.status?health.status:'pending';
         if(owner)out.statusEnabled=true;
       }
       return out;
@@ -407,6 +407,7 @@ async function api(request, env, url, settings) {
     const id=crypto.randomUUID(), now=epoch();
     const result=await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id,...values,now,now,check,values[6],values[3],values[3],byteLen(values),check).run();
     if(!result.meta.changes)fail(409,'书签数量、存储容量或在线检查数已达到上限。');
+    if(check)await checkBookmarkNow(env.DB,id,values[1]).catch(()=>{}); // Cron retries if storing the result failed.
     return json({id},201);
   }
   if (path.startsWith('/api/bookmarks/') && ['PUT','DELETE'].includes(method)) {
@@ -415,9 +416,11 @@ async function api(request, env, url, settings) {
     if (!uuid.test(id) && !seedId.test(id)) fail(404,'没有找到这条书签。');
     let result;
     if (method === 'PUT') {
-      const body=await readJSON(request), values=validate(body), check=checkSetting(body);
-      result=await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN ?=1 AND pinned=0 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 WHEN group_name<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[6],values[3],values[3],values[3],...values,targetURL(values[1])?check:0,epoch(),id,id,byteLen(values),check).run();
+      const body=await readJSON(request), values=validate(body), check=checkSetting(body), target=targetURL(values[1]);
+      const previous=check===0||!target?null:await env.DB.prepare('SELECT b.check_enabled,h.target AS last_target FROM bookmarks b LEFT JOIN bookmark_health h ON h.bookmark_id=b.id WHERE b.id=?').bind(id).first();
+      result=await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN ?=1 AND pinned=0 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 WHEN group_name<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[6],values[3],values[3],values[3],...values,target?check:0,epoch(),id,id,byteLen(values),check).run();
       if(!result.meta.changes&&await env.DB.prepare('SELECT 1 FROM bookmarks WHERE id=?').bind(id).first())fail(409,'存储容量或在线检查数已达到上限。');
+      if(result.meta.changes&&target&&(check??previous?.check_enabled)&&(!previous?.check_enabled||previous.last_target!==target.href))await checkBookmarkNow(env.DB,id,values[1]).catch(()=>{});
     } else {
       result = await env.DB.prepare('DELETE FROM bookmarks WHERE id = ?').bind(id).run();
     }

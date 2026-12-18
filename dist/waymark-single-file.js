@@ -1387,7 +1387,7 @@ function staticSVG(bytes) {
 }
 
 // src/link-indicators.mjs
-var ICON_MAX = 32 * 1024, HTML_MAX = 64 * 1024, MANIFEST_MAX = 16 * 1024, ICON_REQUEST_LIMIT = 13, EXTERNAL_REQUEST_BUDGET = 48, BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36", REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]), MAX_ICONS_PER_RUN = 3, MAX_CHECKS_PER_RUN = 9, MAX_PROBES = 18, ICON_TTL = 3600 * 24 * 7, NEGATIVE_TTL = 3600 * 24 * 2, ICON_REFRESH_CRON = "7 * * * *", STALE_AFTER = 5400;
+var ICON_MAX = 32 * 1024, HTML_MAX = 64 * 1024, MANIFEST_MAX = 16 * 1024, ICON_REQUEST_LIMIT = 13, EXTERNAL_REQUEST_BUDGET = 48, BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36", REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]), MAX_ICONS_PER_RUN = 3, MAX_CHECKS_PER_RUN = 8, MAX_PROBES = 18, ICON_TTL = 3600 * 24 * 7, NEGATIVE_TTL = 3600 * 24 * 2, ICON_REFRESH_CRON = "7 * * * *", STALE_AFTER = 5400;
 function targetURL(raw) {
   try {
     let url = new URL(raw), h = url.hostname;
@@ -1451,11 +1451,21 @@ async function checkLink(target, request = fetch, dns = publicDNS) {
     return "unknown";
   }
   try {
-    let response = await fetchExternal(target, request, "HEAD", AbortSignal.timeout(3500));
-    return await response.body?.cancel(), response.status === 405 || response.status === 501 ? "unknown" : response.status < 400 || [401, 403].includes(response.status) ? "up" : response.status === 429 ? "unknown" : "down";
+    let signal = AbortSignal.timeout(3500), response = await fetchExternal(target, request, "HEAD", signal);
+    return await response.body?.cancel(), (response.status === 405 || response.status === 501) && (response = await request(target, { method: "GET", redirect: "manual", signal, headers: { range: "bytes=0-0" } }), await response.body?.cancel(), response.status === 405 || response.status === 501) ? "unknown" : response.status < 400 || [401, 403].includes(response.status) ? "up" : response.status === 429 ? "unknown" : "down";
   } catch {
     return "down";
   }
+}
+function statusWrite(db, job, result, stamp) {
+  return db.prepare(`INSERT INTO bookmark_health(bookmark_id,target,status,checked_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND check_enabled=1 AND url=?)
+    ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at WHERE excluded.checked_at>=bookmark_health.checked_at`).bind(job.id, job.url.href, result, stamp, job.id, job.savedURL);
+}
+async function checkBookmarkNow(db, id, savedURL, request = fetch) {
+  let url = targetURL(savedURL);
+  if (!url) return;
+  let stamp = Math.floor(Date.now() / 1e3), result = await checkLink(url, request);
+  await statusWrite(db, { id, url, savedURL }, result, stamp).run();
 }
 var starts = (bytes, ...values) => values.every((n, i) => bytes[i] === n);
 function rasterType(bytes) {
@@ -1600,7 +1610,7 @@ async function updateIndicators(env, stamp = Math.floor(Date.now() / 1e3), reque
     let url = targetURL(row.url);
     if (url && (row.visibility === "public" && publicOrigins.add(url.origin), !refreshCached && row.check_enabled)) {
       let saved = health.get(row.id), last = saved?.target === url.href ? saved.checked_at : 0;
-      last + 900 <= stamp && jobs.push({ id: row.id, url, stamp: last });
+      last + 900 <= stamp && jobs.push({ id: row.id, url, savedURL: row.url, stamp: last });
     }
   }
   let iconJobs = [...publicOrigins].filter((origin) => {
@@ -1608,10 +1618,9 @@ async function updateIndicators(env, stamp = Math.floor(Date.now() / 1e3), reque
     return refreshCached ? !!hit?.mime && hit.checked_at + ICON_TTL <= stamp : !hit || !hit.mime && hit.checked_at + NEGATIVE_TTL <= stamp;
   }).sort((a, b) => (icons.get(a)?.checked_at ?? 0) - (icons.get(b)?.checked_at ?? 0)).slice(0, MAX_ICONS_PER_RUN);
   jobs.sort((a, b) => a.stamp - b.stamp);
-  let checkCount = Math.min(jobs.length, MAX_CHECKS_PER_RUN), requestLimit = Math.min(ICON_REQUEST_LIMIT, Math.floor((EXTERNAL_REQUEST_BUDGET - 3 * checkCount) / Math.max(1, iconJobs.length))), stores = [], work = jobs.slice(0, checkCount).map((job) => async () => {
+  let checkCount = Math.min(jobs.length, MAX_CHECKS_PER_RUN), requestLimit = Math.min(ICON_REQUEST_LIMIT, Math.floor((EXTERNAL_REQUEST_BUDGET - 4 * checkCount) / Math.max(1, iconJobs.length))), stores = [], work = jobs.slice(0, checkCount).map((job) => async () => {
     let result = await checkLink(job.url, request);
-    stores.push(env.DB.prepare(`INSERT INTO bookmark_health(bookmark_id,target,status,checked_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND check_enabled=1)
-      ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at WHERE excluded.checked_at>=bookmark_health.checked_at`).bind(job.id, job.url.href, result, stamp, job.id));
+    stores.push(statusWrite(env.DB, job, result, stamp));
   });
   for (let origin of iconJobs) work.push(async () => {
     let icon = await fetchIcon(origin, request, publicDNS, requestLimit);
@@ -3076,7 +3085,7 @@ async function api(request, env, url, settings) {
       let out = represent(row, owner), link = targetURL(row.url);
       if (row.visibility === "public" && link && (icons.has(link.origin) && (out.favicon = `/api/favicon/${row.id}`), owner && (out.faviconRefreshable = !0)), row.check_enabled && (owner || row.visibility === "public")) {
         let health2 = checks.get(row.id);
-        out.status = health2?.target === link?.href ? health2?.status ?? "unknown" : "unknown", owner && (out.statusEnabled = !0);
+        out.status = health2?.target === link?.href && health2?.status ? health2.status : "pending", owner && (out.statusEnabled = !0);
       }
       return out;
     }), headers = !owner && !viewer && (request.headers.get("Cookie") || "").includes(`${SESSION}=`) ? { "Set-Cookie": cookie("", 0) } : {};
@@ -3095,7 +3104,8 @@ async function api(request, env, url, settings) {
   if (path === "/api/bookmarks" && method === "POST") {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
     let body = await readJSON(request), values = validate(body), check = checkSetting(body) ?? 0, id = crypto.randomUUID(), now2 = epoch2();
-    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id, ...values, now2, now2, check, values[6], values[3], values[3], byteLen(values), check).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), json({ id }, 201);
+    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id, ...values, now2, now2, check, values[6], values[3], values[3], byteLen(values), check).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), check && await checkBookmarkNow(env.DB, id, values[1]).catch(() => {
+    }), json({ id }, 201);
   }
   if (path.startsWith("/api/bookmarks/") && ["PUT", "DELETE"].includes(method)) {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
@@ -3103,8 +3113,9 @@ async function api(request, env, url, settings) {
     !uuid.test(id) && !seedId.test(id) && fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u4E66\u7B7E\u3002");
     let result;
     if (method === "PUT") {
-      let body = await readJSON(request), values = validate(body), check = checkSetting(body);
-      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN ?=1 AND pinned=0 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 WHEN group_name<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[6], values[3], values[3], values[3], ...values, targetURL(values[1]) ? check : 0, epoch2(), id, id, byteLen(values), check).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002");
+      let body = await readJSON(request), values = validate(body), check = checkSetting(body), target = targetURL(values[1]), previous = check === 0 || !target ? null : await env.DB.prepare("SELECT b.check_enabled,h.target AS last_target FROM bookmarks b LEFT JOIN bookmark_health h ON h.bookmark_id=b.id WHERE b.id=?").bind(id).first();
+      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN ?=1 AND pinned=0 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 WHEN group_name<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[6], values[3], values[3], values[3], ...values, target ? check : 0, epoch2(), id, id, byteLen(values), check).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), result.meta.changes && target && (check ?? previous?.check_enabled) && (!previous?.check_enabled || previous.last_target !== target.href) && await checkBookmarkNow(env.DB, id, values[1]).catch(() => {
+      });
     } else
       result = await env.DB.prepare("DELETE FROM bookmarks WHERE id = ?").bind(id).run();
     return result.meta.changes || fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u4E66\u7B7E\u3002"), json({ id });
@@ -3231,7 +3242,7 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag); if(cls)n.classNam
 const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
 const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO \u767B\u5F55',passwordEnabled:false};
-let editing=null, version=0;
+let editing=null, editScroll=null, version=0;
 const iconVersions=new Map();
 const refreshIconButton=$('#refresh-icon'), iconRefreshResult=$('#icon-refresh-result');
 const iconRefreshHint='\u91CD\u65B0\u6293\u53D6\u5DF2\u4FDD\u5B58\u7684\u516C\u5F00\u7F51\u5740\u56FE\u6807\u3002\u540C\u4E00\u4E3B\u7AD9\u7684\u4E66\u7B7E\u5171\u7528\u56FE\u6807\u3002';
@@ -3313,7 +3324,7 @@ function card(item){
   const meta=el('div','card-tail');
   if(item.visibility==='private'){const m=el('span','marker locked');m.append(icon('lock',10),document.createTextNode('\u79C1\u5BC6'));meta.append(m);}
   if(item.status){
-    const title={up:'\u5728\u7EBF',down:'\u65E0\u6CD5\u8BBF\u95EE',unknown:'\u5F85\u786E\u8BA4'}[item.status];
+    const title={up:'\u5728\u7EBF',down:'\u65E0\u6CD5\u8BBF\u95EE',unknown:'\u65E0\u6CD5\u786E\u8BA4',pending:'\u5F85\u786E\u8BA4'}[item.status];
     const status=el('span','marker service-mark',title);status.dataset.status=item.status;
     status.prepend(el('span','service-dot'));meta.append(status);
   }
@@ -3329,7 +3340,7 @@ function render(){
   $('#access-label').textContent=state.auth?'\u5DF2\u767B\u5F55 \xB7 \u7BA1\u7406\u6A21\u5F0F':state.viewer?'\u5DF2\u767B\u5F55 \xB7 \u5206\u7EC4\u8BBF\u95EE':'\u516C\u5F00\u5BFC\u822A';
   const scope = orderMode||state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
   const groupMap=countGroups(scope); const names=[...groupMap.keys()].sort(collator.compare);
-  if(state.group!==null && !groupMap.has(state.group))state.group=null;
+  if(state.group!==null&&!groupMap.has(state.group)){groupMap.set(state.group,0);names.push(state.group);names.sort(collator.compare);}
   const choices=[['all','\u5168\u90E8\u4E66\u7B7E','grid',state.items.length],['public','\u516C\u5F00\u4E66\u7B7E','globe',state.items.filter(v=>v.visibility==='public').length]];
   if(state.auth||state.viewer)choices.push(['private','\u79C1\u5BC6\u4E66\u7B7E','lock',state.items.filter(v=>v.visibility==='private').length]);
   const inInbox=!orderMode&&state.auth&&state.view==='inbox';
@@ -3340,7 +3351,7 @@ function render(){
   groups.replaceChildren(...names.map(n=>button('navitem',n,state.group===n,()=>{state.group=state.group===n?null:n;state.tag=null;render();},'folder',groupMap.get(n))));
   const byGroup=state.group===null?scope:scope.filter(i=>i.group===state.group);
   const tagMap=new Map();for(const i of byGroup) for(const t of i.tags)if(!tagMap.has(fold(t)))tagMap.set(fold(t),t);
-  if(state.tag!==null&&!tagMap.has(state.tag))state.tag=null;
+  if(state.tag!==null&&!tagMap.has(state.tag))tagMap.set(state.tag,state.tag);
   tags.replaceChildren(...(tagMap.size?[button('tag','\u5168\u90E8\u6807\u7B7E',state.tag===null,()=>{state.tag=null;render();})]:[]), ...[...tagMap].sort((a,b)=>collator.compare(a[1],b[1])).map(([key,t])=>button('tag',\`# \${t}\`,state.tag===key,()=>{state.tag=state.tag===key?null:key;render();})));
   const terms=fold(search.value.trim()).split(/\\s+/u).filter(Boolean);
   const matches=byGroup.filter(i=>{
@@ -3430,7 +3441,8 @@ function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTi
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
 for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog,groupAccessDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
-editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
+const restoreEditScroll=pos=>{if(pos&&state.auth)window.scrollTo({left:pos.x,top:pos.y,behavior:'instant'});};
+editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;restoreEditScroll(editScroll);editScroll=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());
 toolsDialog.addEventListener('close',()=>{resetImport(true);resetBrowserImport(true);});
 moveDialog.addEventListener('close',()=>{moving=null;moveForm.reset();});
@@ -3450,7 +3462,7 @@ function visibilityHint(){
 }
 function openEditor(item){
   if(!state.auth)return;
-  editing=item??null;error(editForm);editForm.reset();
+  editing=item??null;editScroll=editing?{x:scrollX,y:scrollY}:null;error(editForm);editForm.reset();
   $('#edit-title').textContent=editing?'\u7F16\u8F91\u4E66\u7B7E':'\u6DFB\u52A0\u4E66\u7B7E';
   remove.hidden=!editing;iconRefreshResult.textContent=iconRefreshHint;
   $('#group-options').replaceChildren(...[...countGroups(state.items).keys()].sort(collator.compare).map(v=>{const o=el('option');o.value=v;return o;}));
@@ -3485,11 +3497,12 @@ editForm.addEventListener('submit',async e=>{
   body.statusEnabled=fields.statusEnabled.checked;body.size=fields.size.value;body.note=fields.note.value;
   body.alternates=Object.entries(networkNames).flatMap(([mode,label])=>{const url=fields[\`alt-\${mode}-url\`].value.trim();const name=fields[\`alt-\${mode}-label\`].value.trim();return url?[{mode,label:name||label,url}]:[];});
   if(body.visibility==='public'&&editing?.visibility!=='public'&&!confirm('\u8FD9\u6761\u4E66\u7B7E\u7684\u540D\u79F0\u3001\u7F51\u5740\u3001\u7B80\u4ECB\u3001\u5206\u7EC4\u548C\u6807\u7B7E\u5C06\u5BF9\u6240\u6709\u8BBF\u5BA2\u53EF\u89C1\u3002\u7EE7\u7EED\u516C\u5F00\uFF1F'))return;
-  const id=editing?.id, submit=editForm.querySelector('[type=submit]');submit.disabled=true;remove.disabled=true;
+  const id=editing?.id, position=editScroll, submit=editForm.querySelector('[type=submit]');submit.disabled=true;remove.disabled=true;
   try{
     await api(id?\`bookmarks/\${id}\`:'bookmarks',{method:id?'PUT':'POST',body});
-    editDialog.close(); state.view=body.visibility==='private'?'private':'all'; state.group=body.group.trim().normalize('NFC');state.tag=null;search.value='';
-    await load();say(id?'\u5DF2\u4FDD\u5B58\u4FEE\u6539\u3002':'\u5DF2\u6DFB\u52A0\u4E66\u7B7E\u3002');
+    editDialog.close();
+    if(!id){state.view=body.visibility==='private'?'private':'all';state.group=body.group.trim().normalize('NFC');state.tag=null;search.value='';}
+    await load();restoreEditScroll(position);say(id?'\u5DF2\u4FDD\u5B58\u4FEE\u6539\u3002':'\u5DF2\u6DFB\u52A0\u4E66\u7B7E\u3002');
   }catch(e){await handleEditError(e);}finally{submit.disabled=false;remove.disabled=false;}
 });
 remove.addEventListener('click',async()=>{
@@ -3815,7 +3828,7 @@ async function start(){
   await load();
 }
 start();
-`, "text/javascript; charset=utf-8", '"bad64ea6d305f7814347c83faa7771a791a291b1fc396efe15da035e98c97b1c"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"8b0d9b346d975318d0a95e236fd3eb66a95b313db32a80254828ac3fccc0d191"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
@@ -3912,7 +3925,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
       <p class="hint">\u4E34\u65F6\u4FDD\u5B58\u7684\u94FE\u63A5\u4E0D\u4F1A\u51FA\u73B0\u5728\u4E66\u7B7E\u76EE\u5F55\u91CC\u3002\u770B\u5B8C\u70B9\u300C\u5DF2\u8BFB\u5220\u9664\u300D\u3002</p>
       <div id="inbox-items" aria-live="polite"></div>
     </section>
-    <footer class="footer"><span>\u8DEF\u6807 \xB7 WAYMARK</span><button type="button" id="install-app" class="button quiet" hidden>\u6DFB\u52A0\u5230\u4E3B\u5C4F\u5E55</button><a class="footer-profile" href="https://github.com/donma033x" target="_blank" rel="noopener noreferrer" aria-label="GitHub \u4E3B\u9875" title="GitHub \u4E3B\u9875"><img src="/github-mark.svg" width="17" height="17" alt=""></a></footer>
+    <footer class="footer"><span>\u8DEF\u6807 \xB7 WAYMARK</span><button type="button" id="install-app" class="button quiet" hidden>\u6DFB\u52A0\u5230\u4E3B\u5C4F\u5E55</button><a class="footer-profile" href="https://github.com/donma033x/WayMark" target="_blank" rel="noopener noreferrer" aria-label="WayMark \u9879\u76EE\u4ED3\u5E93" title="WayMark \u9879\u76EE\u4ED3\u5E93"><img src="/github-mark.svg" width="17" height="17" alt=""></a></footer>
   </main>
 </div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
@@ -3936,7 +3949,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
     <p class="hint visibility-hint" id="visibility-hint">\u9ED8\u8BA4\u4FDD\u5B58\u4E3A\u79C1\u5BC6\u3002</p>
     <label>\u6807\u7B7E <small>\u9009\u586B\uFF0C\u7528\u9017\u53F7\u5206\u9694</small><input name="tags" maxlength="260" placeholder="\u4F8B\u5982\uFF1A\u5DE5\u4F5C, \u6587\u6863"></label>
     <div class="field-row"><label>\u5361\u7247\u5C3A\u5BF8<select name="size"><option value="compact">\u7D27\u51D1</option><option value="normal">\u6807\u51C6</option><option value="featured">\u5BBD\u5361</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">\u7F6E\u9876\uFF08\u52FE\u9009\u65F6\u79FB\u5230\u9996\u4F4D\uFF09</label></div>
-    <label class="check"><input type="checkbox" class="motion-switch" role="switch" name="statusEnabled">\u68C0\u67E5\u4E3B\u5730\u5740\u662F\u5426\u5728\u7EBF</label><p class="hint">\u9ED8\u8BA4\u5173\u95ED\u3002\u5F00\u542F\u540E\uFF0C\u670D\u52A1\u5668\u5B9A\u65F6\u5BF9\u516C\u7F51 HTTPS \u4E3B\u5730\u5740\u53D1\u9001\u4E0D\u542B\u67E5\u8BE2\u53C2\u6570\u7684 HEAD \u8BF7\u6C42\uFF1B\u4E0D\u68C0\u67E5\u5185\u7F51\u6216\u5907\u7528\u5730\u5740\u3002</p>
+    <label class="check"><input type="checkbox" class="motion-switch" role="switch" name="statusEnabled">\u68C0\u67E5\u4E3B\u5730\u5740\u662F\u5426\u5728\u7EBF</label><p class="hint">\u9ED8\u8BA4\u5173\u95ED\u3002\u5F00\u542F\u5E76\u4FDD\u5B58\u540E\u4F1A\u7ACB\u5373\u68C0\u67E5\u516C\u7F51 HTTPS \u4E3B\u5730\u5740\uFF0C\u4E0D\u542B\u67E5\u8BE2\u53C2\u6570\u3002\u6B64\u540E\u5B9A\u65F6\u91CD\u67E5\uFF0C\u4E0D\u68C0\u67E5\u5185\u7F51\u6216\u5907\u7528\u5730\u5740\u3002</p>
     <div id="icon-tools" class="tool-section" hidden><button id="refresh-icon" class="button quiet" type="button">\u5237\u65B0\u56FE\u6807</button><p id="icon-refresh-result" class="hint" role="status">\u91CD\u65B0\u6293\u53D6\u5DF2\u4FDD\u5B58\u7684\u516C\u5F00\u7F51\u5740\u56FE\u6807\u3002\u540C\u4E00\u4E3B\u7AD9\u7684\u4E66\u7B7E\u5171\u7528\u56FE\u6807\u3002</p></div>
     <details class="advanced"><summary>\u79C1\u5BC6\u5907\u6CE8\u4E0E\u5907\u7528\u7F51\u5740</summary>
       <label>\u4EC5\u767B\u5F55\u540E\u663E\u793A\u7684\u5907\u6CE8<textarea name="note" maxlength="1200" rows="3" placeholder="\u4F8B\u5982\uFF1A\u8FD9\u4E2A\u670D\u52A1\u53EA\u5728\u5BB6\u91CC\u7528\u3002\u4E0D\u586B\u5199\u5BC6\u7801\u3002"></textarea></label>
@@ -3999,7 +4012,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 </div></dialog>
 <noscript><p class="empty">\u6B64\u9875\u9762\u9700\u8981 JavaScript \u624D\u80FD\u663E\u793A\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"7b147137ffd3bc056ed0dc48615cb769324866a1a7169ac162c4656a65b84152"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"9088cbbeba10542675b344a91e448c2198d3cc9ce74c3668ae8165cb4c71290d"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;

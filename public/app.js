@@ -70,7 +70,7 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag); if(cls)n.classNam
 const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
 const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO 登录',passwordEnabled:false};
-let editing=null, version=0;
+let editing=null, editScroll=null, version=0;
 const iconVersions=new Map();
 const refreshIconButton=$('#refresh-icon'), iconRefreshResult=$('#icon-refresh-result');
 const iconRefreshHint='重新抓取已保存的公开网址图标。同一主站的书签共用图标。';
@@ -152,7 +152,7 @@ function card(item){
   const meta=el('div','card-tail');
   if(item.visibility==='private'){const m=el('span','marker locked');m.append(icon('lock',10),document.createTextNode('私密'));meta.append(m);}
   if(item.status){
-    const title={up:'在线',down:'无法访问',unknown:'待确认'}[item.status];
+    const title={up:'在线',down:'无法访问',unknown:'无法确认',pending:'待确认'}[item.status];
     const status=el('span','marker service-mark',title);status.dataset.status=item.status;
     status.prepend(el('span','service-dot'));meta.append(status);
   }
@@ -168,7 +168,7 @@ function render(){
   $('#access-label').textContent=state.auth?'已登录 · 管理模式':state.viewer?'已登录 · 分组访问':'公开导航';
   const scope = orderMode||state.view==='all'?state.items:state.items.filter(e=>e.visibility===state.view);
   const groupMap=countGroups(scope); const names=[...groupMap.keys()].sort(collator.compare);
-  if(state.group!==null && !groupMap.has(state.group))state.group=null;
+  if(state.group!==null&&!groupMap.has(state.group)){groupMap.set(state.group,0);names.push(state.group);names.sort(collator.compare);}
   const choices=[['all','全部书签','grid',state.items.length],['public','公开书签','globe',state.items.filter(v=>v.visibility==='public').length]];
   if(state.auth||state.viewer)choices.push(['private','私密书签','lock',state.items.filter(v=>v.visibility==='private').length]);
   const inInbox=!orderMode&&state.auth&&state.view==='inbox';
@@ -179,7 +179,7 @@ function render(){
   groups.replaceChildren(...names.map(n=>button('navitem',n,state.group===n,()=>{state.group=state.group===n?null:n;state.tag=null;render();},'folder',groupMap.get(n))));
   const byGroup=state.group===null?scope:scope.filter(i=>i.group===state.group);
   const tagMap=new Map();for(const i of byGroup) for(const t of i.tags)if(!tagMap.has(fold(t)))tagMap.set(fold(t),t);
-  if(state.tag!==null&&!tagMap.has(state.tag))state.tag=null;
+  if(state.tag!==null&&!tagMap.has(state.tag))tagMap.set(state.tag,state.tag);
   tags.replaceChildren(...(tagMap.size?[button('tag','全部标签',state.tag===null,()=>{state.tag=null;render();})]:[]), ...[...tagMap].sort((a,b)=>collator.compare(a[1],b[1])).map(([key,t])=>button('tag',`# ${t}`,state.tag===key,()=>{state.tag=state.tag===key?null:key;render();})));
   const terms=fold(search.value.trim()).split(/\s+/u).filter(Boolean);
   const matches=byGroup.filter(i=>{
@@ -269,7 +269,8 @@ function say(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTi
 function error(form,text=''){const p=form.querySelector('.error');p.textContent=text;p.hidden=!text;}
 for(const d of [loginDialog,editDialog,toolsDialog,runtimeDialog,moveDialog,addressDialog,appearanceDialog,groupAccessDialog]) d.querySelector('.close').addEventListener('click',()=>d.close());
 loginDialog.addEventListener('close',()=>loginForm.reset());
-editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;});
+const restoreEditScroll=pos=>{if(pos&&state.auth)window.scrollTo({left:pos.x,top:pos.y,behavior:'instant'});};
+editDialog.addEventListener('close',()=>{editForm.reset();editForm.querySelector('details').open=false;editing=null;restoreEditScroll(editScroll);editScroll=null;});
 addressDialog.addEventListener('close',()=>$('#address-list').replaceChildren());
 toolsDialog.addEventListener('close',()=>{resetImport(true);resetBrowserImport(true);});
 moveDialog.addEventListener('close',()=>{moving=null;moveForm.reset();});
@@ -289,7 +290,7 @@ function visibilityHint(){
 }
 function openEditor(item){
   if(!state.auth)return;
-  editing=item??null;error(editForm);editForm.reset();
+  editing=item??null;editScroll=editing?{x:scrollX,y:scrollY}:null;error(editForm);editForm.reset();
   $('#edit-title').textContent=editing?'编辑书签':'添加书签';
   remove.hidden=!editing;iconRefreshResult.textContent=iconRefreshHint;
   $('#group-options').replaceChildren(...[...countGroups(state.items).keys()].sort(collator.compare).map(v=>{const o=el('option');o.value=v;return o;}));
@@ -324,11 +325,12 @@ editForm.addEventListener('submit',async e=>{
   body.statusEnabled=fields.statusEnabled.checked;body.size=fields.size.value;body.note=fields.note.value;
   body.alternates=Object.entries(networkNames).flatMap(([mode,label])=>{const url=fields[`alt-${mode}-url`].value.trim();const name=fields[`alt-${mode}-label`].value.trim();return url?[{mode,label:name||label,url}]:[];});
   if(body.visibility==='public'&&editing?.visibility!=='public'&&!confirm('这条书签的名称、网址、简介、分组和标签将对所有访客可见。继续公开？'))return;
-  const id=editing?.id, submit=editForm.querySelector('[type=submit]');submit.disabled=true;remove.disabled=true;
+  const id=editing?.id, position=editScroll, submit=editForm.querySelector('[type=submit]');submit.disabled=true;remove.disabled=true;
   try{
     await api(id?`bookmarks/${id}`:'bookmarks',{method:id?'PUT':'POST',body});
-    editDialog.close(); state.view=body.visibility==='private'?'private':'all'; state.group=body.group.trim().normalize('NFC');state.tag=null;search.value='';
-    await load();say(id?'已保存修改。':'已添加书签。');
+    editDialog.close();
+    if(!id){state.view=body.visibility==='private'?'private':'all';state.group=body.group.trim().normalize('NFC');state.tag=null;search.value='';}
+    await load();restoreEditScroll(position);say(id?'已保存修改。':'已添加书签。');
   }catch(e){await handleEditError(e);}finally{submit.disabled=false;remove.disabled=false;}
 });
 remove.addEventListener('click',async()=>{
