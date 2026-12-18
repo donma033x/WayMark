@@ -142,12 +142,12 @@
 }
 
 html[data-theme-pack] .hero{justify-content:center;min-height:0}
-html[data-theme-pack] .hero .hero-content{width:min(100%,840px);padding:clamp(23px,4.5vw,47px) 22px;display:grid;justify-items:center;gap:20px}
-.hero-lockup{display:flex;align-items:center;justify-content:center;gap:clamp(12px,2.4vw,25px);width:100%;text-align:left}
-.hero h1#title{font-size:clamp(29px,3.65vw,47px);max-width:100%;margin:0}
+html[data-theme-pack] .hero .hero-content{width:min(100%,730px);padding:clamp(23px,4.5vw,47px) 22px;display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px 22px;text-align:left}
+.hero .hero-content .palette-launch{width:100%;margin:0}
+.hero h1#title{font-size:clamp(29px,3.65vw,47px);max-width:100%;margin:0;grid-column:2}
 .hero-title-part{white-space:nowrap}
-.hero-mark{display:block;flex:none;width:clamp(63px,7vw,94px);aspect-ratio:1}
-.hero-mark img{display:block;width:100%;height:100%}
+.hero-mark{position:relative;grid-column:1;grid-row:1 / span 2;min-width:0}
+.hero-mark img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
 .hero-mark img+img,[data-theme="dark"] .hero-mark img:first-child{display:none}
 [data-theme="dark"] .hero-mark img+img{display:block}
 @media(prefers-color-scheme:dark){
@@ -155,7 +155,11 @@ html[data-theme-pack] .hero .hero-content{width:min(100%,840px);padding:clamp(23
  [data-theme="auto"] .hero-mark img+img{display:block}
 }
 @media(max-width:720px){
- html[data-theme-pack] .hero .hero-content{padding:22px 16px;gap:17px}
- .hero-mark{width:clamp(46px,14vw,61px)}
- .hero h1#title{font-size:clamp(20px,5.5vw,31px)}
+ html[data-theme-pack] .hero .hero-content{width:min(100%,560px);padding:22px clamp(12px,4vw,23px);grid-template-columns:clamp(78px,24vw,112px) minmax(0,1fr);gap:8px clamp(8px,3vw,15px)}
+ .hero h1#title{font-size:clamp(17px,4.9vw,26px)}
+ .hero .hero-content .palette-launch{gap:7px;padding-inline:7px;min-width:0}
+ .hero .palette-launch-copy strong{font-size:12px}
+}
+@media(max-width:365px){
+ .hero .palette-mobile-arrow{display:none}
 }

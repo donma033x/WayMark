@@ -23,6 +23,13 @@ test('Unified catalog navigation handles large and small libraries with no overf
       const page=await browser.newPage({viewport:{width,height:820},isMobile:width===390,hasTouch:width===390,reducedMotion:'reduce'});
       await page.addInitScript(theme=>{localStorage.setItem('waymark-theme-pack',theme);localStorage.setItem('waymark-theme',theme==='dawn'?'dark':'light');},theme);
       await page.goto(base);await page.locator('#palette-open:enabled').waitFor();
+      const heroHeading=await page.locator('.hero h1').boundingBox();
+      const heroSearch=await page.locator('#palette-open').boundingBox();
+      const heroMark=await page.locator('.hero-mark').boundingBox();
+      assert.equal(heroHeading.x,heroSearch.x);
+      assert.ok(heroMark.x+heroMark.width<heroHeading.x);
+      assert.equal(heroMark.y,heroHeading.y);
+      assert.ok(Math.abs(heroMark.y+heroMark.height-heroSearch.y-heroSearch.height)<1);
       const trail=page.locator('#catalog-summary'), clear=page.locator('#catalog-clear');
       assert.equal(await trail.isHidden(),true);assert.equal(await clear.isHidden(),true);
       const shot=async name=>{if(process.env.WAYMARK_FILTER_TRAIL_SHOTS&&theme==='dawn')await page.screenshot({path:`${process.env.WAYMARK_FILTER_TRAIL_SHOTS}/${width}-${name}.png`,animations:'disabled'});};
