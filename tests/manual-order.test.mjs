@@ -18,7 +18,8 @@ test('Migrates the old visible order, then persists cross-pin desktop and touch 
   const ids=['seed-alpha','seed-beta','seed-charlie','seed-delta'];
   try{
     const db=await mf.getD1Database('DB');
-    const all=(await readFile('dist/waymark-d1.sql','utf8')).split('-- 0009_manual_order.sql')[0];
+    const schema=await readFile('dist/waymark-d1.sql','utf8');
+    const all=schema.split('-- 0009_manual_order.sql')[0];
     await db.batch(statements(all).map(x=>db.prepare(x)));
     await db.prepare('DELETE FROM bookmarks').run();
     for(const [i,id] of ids.entries()){
@@ -28,6 +29,8 @@ test('Migrates the old visible order, then persists cross-pin desktop and touch 
     const migrate=await readFile('migrations/0009_manual_order.sql','utf8');
     await db.batch(statements(migrate).map(x=>db.prepare(x)));
     assert.deepEqual((await db.prepare('SELECT id,pinned,visibility,updated_at FROM bookmarks ORDER BY display_order').all()).results,old.results);
+    const later=schema.slice(schema.indexOf('-- 0010_weekly_link_audit.sql'));
+    await db.batch(statements(later).map(x=>db.prepare(x)));
     const base=(await mf.ready).origin;
     const rows=async()=>(await (await mf.dispatchFetch(base+'/api/bookmarks')).json()).bookmarks.map(b=>b.id);
     assert.deepEqual(await rows(),[ids[1],ids[0],ids[3]]);

@@ -3404,7 +3404,8 @@ export function chooseAddress(item,selection,hostname){
   }
   return options.find(a=>a.mode===selection)?.url||item.url;
 }
-`, "text/javascript; charset=utf-8", '"f4824e83896fcbb0b1fe5cc61661eab9d2a1281f2432402443893c4593af6a62"', !1], "/app.js": [`import {chooseAddress} from './address-choice.js';
+`, "text/javascript; charset=utf-8", '"f4824e83896fcbb0b1fe5cc61661eab9d2a1281f2432402443893c4593af6a62"', !1], "/app.js": [`import {countsKey,settingKey,readPopularity,countOpen,popularWithinGroup} from './local-popularity.js';
+import {chooseAddress} from './address-choice.js';
 import {sharedDraft} from './shared-link.js';
 const landing=new URL(location.href);
 const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
@@ -3506,6 +3507,26 @@ const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
 const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,query:'',inbox:false,error:'',loaded:false,sso:false,ssoLabel:'SSO \u767B\u5F55',passwordEnabled:false};
 const PAGE_SIZE=72;
+let local;
+try{local=window.localStorage;}catch{}
+let popularityTimer;
+function refreshPopularity(){
+  clearTimeout(popularityTimer);
+  popularityTimer=setTimeout(()=>{
+    if(!state.loaded||state.error||state.inbox||orderMode||state.query.trim()||document.querySelector('dialog[open]'))return;
+    const active=document.activeElement;
+    if(list.contains(active)&&!active.matches('.card-title a'))return;
+    const id=active?.closest('.card')?.dataset.id;
+    render();
+    if(id)searchCards().find(node=>node.dataset.id===id)?.querySelector('.card-title a')?.focus({preventScroll:true});
+  },280);
+}
+function trackBookmarkLink(link,item){
+  const track=e=>{if(!orderMode&&!e.defaultPrevented&&countOpen(local,item.id))refreshPopularity();};
+  link.addEventListener('click',e=>{if(e.button===0)track(e);});
+  link.addEventListener('auxclick',e=>{if(e.button===1)track(e);});
+}
+window.addEventListener('storage',e=>{if(e.key===countsKey||e.key===settingKey||e.key===null)refreshPopularity();});
 let editing=null, sourceInbox=null, editScroll=null, version=0, visibleLimit=PAGE_SIZE, lastScope;
 const iconVersions=new Map();
 const refreshIconButton=$('#refresh-icon'), iconRefreshResult=$('#icon-refresh-result');
@@ -3553,7 +3574,7 @@ function card(item){
   const title=el('div','card-title'), h=el('h3');h.setAttribute('elementtiming','waymark-bookmark');
   const url=new URL(chosenAddress(item));
   const a=el('a','',item.title);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';a.title=item.title;
-  h.append(a);title.append(h,el('div','domain',url.host));head.append(badge,title);
+  trackBookmarkLink(a,item);h.append(a);title.append(h,el('div','domain',url.host));head.append(badge,title);
   if(state.auth){
     const controls=el('div','card-controls');
     if(orderMode){
@@ -3709,7 +3730,7 @@ function paintPalette(){
       const section=el('section','palette-results'), title=el('h3','palette-results-title',query?'\u4E66\u7B7E\u7ED3\u679C':'\u70B9\u9009\u6253\u5F00\u4E66\u7B7E');
       const all=el('button','palette-more',\`\u5728\u76EE\u5F55\u4E2D\u67E5\u770B \${matched.length} \u9879 \u2197\`);all.type='button';all.addEventListener('click',()=>{state.query=filterQuery.value.trim();showCatalogResults();});title.append(all);section.append(title);
       for(const item of matched.slice(0,paletteKind==='book'?20:4)){
-        const link=el('a','filter-option palette-book');link.href=chosenAddress(item);link.target='_blank';link.rel='noopener noreferrer';link.addEventListener('click',closePalette);
+        const link=el('a','filter-option palette-book');link.href=chosenAddress(item);link.target='_blank';link.rel='noopener noreferrer';trackBookmarkLink(link,item);link.addEventListener('click',closePalette);
         const badge=el('span','filter-option-icon');badge.append(icon('arrow',16));
         const copy=el('span','palette-book-copy');copy.append(el('strong','',item.title),el('small','',\`\${new URL(item.url).hostname} \xB7 \${item.description||item.group}\`));
         link.append(badge,copy);section.append(link);
@@ -3792,13 +3813,14 @@ function render(){
     const grid=el('div','grid');grid.append(...ranked.map(({item})=>card(item)));list.replaceChildren(grid);more();return;
   }
   const byName=new Map();for(const i of matches){if(!byName.has(i.group))byName.set(i.group,[]);byName.get(i.group).push(i);}
+  const popularity=orderMode?null:readPopularity(local);
   let remaining=limit;
   list.replaceChildren(...[...byName].sort((a,b)=>collator.compare(a[0],b[0])).flatMap(([name,items])=>{
     if(!remaining)return [];
     const section=el('section','group-block'), title=el('h3','group-head');title.append(icon('folder',15));
     if(orderMode||state.group===name)title.append(el('span','',name));else{const jump=el('button','group-jump',name);jump.type='button';jump.setAttribute('aria-label',\`\u6D4F\u89C8\u5206\u7EC4\uFF1A\${name}\`);jump.addEventListener('click',()=>pickFilter('group',name));title.append(jump);}
     if(orderMode)dropZone(title,name,null);
-    const grid=el('div','grid'), visible=items.slice(0,remaining);remaining-=visible.length;
+    const grid=el('div','grid'), visible=(popularity?.enabled?popularWithinGroup(items,popularity.counts):items).slice(0,remaining);remaining-=visible.length;
     grid.append(...visible.map(card));section.append(title,grid);return [section];
   }));more();
 }
@@ -3811,6 +3833,18 @@ window.addEventListener('keydown',e=>{if(e.key==='/'&&!e.altKey&&!e.ctrlKey&&!e.
 const theme=$('#theme'), appearanceDialog=$('#theme-dialog'), packOptions=$('#pack-options'), modeOptions=$('#mode-options');
 const modeNames={auto:'\u8DDF\u968F\u7CFB\u7EDF',light:'\u6D45\u8272',dark:'\u6DF1\u8272'};
 const registry=window.WaymarkThemes, motionSwitch=$('#reduce-motion');
+const popularitySwitch=$('#local-popularity'), popularityReset=$('#local-popularity-reset');
+function paintPopularity(){
+  const info=readPopularity(local);popularitySwitch.checked=info.enabled;popularityReset.disabled=!info.counts.size;
+}
+popularitySwitch.addEventListener('change',()=>{
+  try{local.setItem(settingKey,popularitySwitch.checked?'on':'off');}catch{say('\u5F53\u524D\u6D4F\u89C8\u5668\u65E0\u6CD5\u4FDD\u5B58\u6392\u5E8F\u504F\u597D\u3002');}
+  render();paintPopularity();
+});
+popularityReset.addEventListener('click',()=>{
+  try{local.removeItem(countsKey);}catch{say('\u5F53\u524D\u6D4F\u89C8\u5668\u65E0\u6CD5\u6E05\u9664\u6392\u5E8F\u8BB0\u5F55\u3002');}
+  render();paintPopularity();popularitySwitch.focus();
+});
 let themeMotionTimer;
 function applyAppearance(key,value){
   const root=document.documentElement;
@@ -3844,7 +3878,7 @@ for(const entry of registry.catalog){
   tile.append(swatch,text);label.append(input,tile);packOptions.append(label);
 }
 theme.replaceChildren(icon('palette',18));paintAppearance();
-theme.addEventListener('click',()=>{paintAppearance();markReduced();appearanceDialog.showModal();});
+theme.addEventListener('click',()=>{paintAppearance();markReduced();paintPopularity();appearanceDialog.showModal();});
 packOptions.addEventListener('change',e=>{if(e.target.name==='theme-pack')applyAppearance('themePack',e.target.value);});
 modeOptions.addEventListener('change',e=>{if(e.target.name==='color-mode')applyAppearance('theme',e.target.value);});
 document.addEventListener('click',e=>{const b=e.target.closest('button,#sso-entry');if(b&&!b.disabled)feedback(b);});
@@ -4310,7 +4344,7 @@ async function start(){
   await load();performance.mark('waymark-catalog-ready');promptShare();
 }
 start();
-`, "text/javascript; charset=utf-8", '"d840919e792be386705d13c92e6e0dd895e06c918315939bb8a6be4ab74650b5"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"185c5a23653dddc2470b0913bc3000f9859b5c56f05ba5a200ebd49461a75c9a"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
@@ -4521,10 +4555,15 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
   </div></fieldset>
   <label class="check motion-preference"><input type="checkbox" class="motion-switch" role="switch" id="reduce-motion">\u51CF\u5C11\u52A8\u753B</label>
   <p class="hint">\u5916\u89C2\u504F\u597D\u53EA\u4FDD\u5B58\u5728\u5F53\u524D\u6D4F\u89C8\u5668\u3002\u7CFB\u7EDF\u8BBE\u7F6E\u4E3A\u51CF\u5C11\u52A8\u6001\u6548\u679C\u65F6\uFF0C\u4E5F\u4F1A\u81EA\u52A8\u51CF\u5C11\u52A8\u753B\u3002</p>
+  <fieldset class="appearance-field"><legend>\u76EE\u5F55\u6392\u5E8F</legend>
+    <label class="check motion-preference"><input type="checkbox" class="motion-switch" role="switch" id="local-popularity">\u5E38\u7528\u4E66\u7B7E\u4F18\u5148</label>
+    <p class="hint">\u6309\u5F53\u524D\u6D4F\u89C8\u5668\u7684\u6253\u5F00\u6B21\u6570\u5728\u5206\u7EC4\u5185\u6392\u5E8F\u3002\u4E0D\u4E0A\u4F20\uFF0C\u4E0D\u6539\u53D8\u7F6E\u9876\u3001\u624B\u52A8\u987A\u5E8F\u6216\u641C\u7D22\u7ED3\u679C\u3002</p>
+    <button type="button" class="button quiet" id="local-popularity-reset">\u6E05\u9664\u672C\u673A\u6253\u5F00\u6B21\u6570</button>
+  </fieldset>
 </div></dialog>
 <noscript><p class="empty">\u542F\u7528 JavaScript \u53EF\u641C\u7D22\u3001\u7B5B\u9009\u548C\u7BA1\u7406\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"2197664d959a3d4a6d76ceee6f28c3f135b6d31d2e4e9b26baa78b18f103e23a"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"a42d7998817aafacf90724121f94c223ddfd8d9440784ebc048dbccee9af2f08"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;
@@ -4539,7 +4578,35 @@ install.addEventListener('click',async()=>{
 guide.querySelector('.close').addEventListener('click',()=>guide.close());
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/share-worker.js').catch(()=>{});
-`, "text/javascript; charset=utf-8", '"045db4c54476c279da10e21e88bee7fa971e2aa1d05955082a6748b86dff6405"', !1], "/manifest.webmanifest": [`{
+`, "text/javascript; charset=utf-8", '"045db4c54476c279da10e21e88bee7fa971e2aa1d05955082a6748b86dff6405"', !1], "/local-popularity.js": [`export const countsKey='waymark-local-bookmark-opens', settingKey='waymark-local-popularity';
+const validID=id=>typeof id==='string'&&/^[a-z0-9_-]{1,80}$/i.test(id);
+const max=1000, maxCount=1_000_000;
+export function readPopularity(storage){
+  try{
+    const enabled=storage.getItem(settingKey)!=='off';
+    let pairs;
+    try{pairs=JSON.parse(storage.getItem(countsKey)||'[]');}catch{pairs=[];}
+    if(!Array.isArray(pairs)||pairs.length>max)return {enabled,counts:new Map()};
+    return {enabled,counts:new Map(pairs.filter(p=>Array.isArray(p)&&validID(p[0])&&Number.isSafeInteger(p[1])&&p[1]>0&&p[1]<=maxCount))};
+  }catch{return {enabled:false,counts:new Map()};}
+}
+export function countOpen(storage,id){
+  if(!validID(id))return false;
+  const {enabled,counts}=readPopularity(storage);
+  if(!enabled)return false;
+  const n=counts.get(id)||0;
+  if(n===maxCount)return false;
+  counts.delete(id);counts.set(id,n+1);
+  if(counts.size>max)counts.delete(counts.keys().next().value);
+  try{storage.setItem(countsKey,JSON.stringify([...counts]));return true;}catch{return false;}
+}
+export function popularWithinGroup(items,counts){
+  if(!counts.size)return items;
+  const sort=items.filter(item=>!item.pinned).sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0));
+  let i=0;
+  return items.map(item=>item.pinned?item:sort[i++]);
+}
+`, "text/javascript; charset=utf-8", '"3d164a46eec5346805ef15de42e37d34134f03201eb1e6aa1c1d727e140a00e5"', !1], "/manifest.webmanifest": [`{
   "id":"/", "name":"\u8DEF\u6807 \xB7 WayMark", "short_name":"\u8DEF\u6807", "lang":"zh-CN",
   "start_url":"/", "scope":"/", "display":"standalone",
   "share_target":{"action":"/share-target","method":"POST","enctype":"application/x-www-form-urlencoded","params":{"title":"title","text":"text","url":"url"}},

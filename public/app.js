@@ -1,3 +1,4 @@
+import {countsKey,settingKey,readPopularity,countOpen,popularWithinGroup} from './local-popularity.js';
 import {chooseAddress} from './address-choice.js';
 import {sharedDraft} from './shared-link.js';
 const landing=new URL(location.href);
@@ -100,6 +101,26 @@ const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
 const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,query:'',inbox:false,error:'',loaded:false,sso:false,ssoLabel:'SSO 登录',passwordEnabled:false};
 const PAGE_SIZE=72;
+let local;
+try{local=window.localStorage;}catch{}
+let popularityTimer;
+function refreshPopularity(){
+  clearTimeout(popularityTimer);
+  popularityTimer=setTimeout(()=>{
+    if(!state.loaded||state.error||state.inbox||orderMode||state.query.trim()||document.querySelector('dialog[open]'))return;
+    const active=document.activeElement;
+    if(list.contains(active)&&!active.matches('.card-title a'))return;
+    const id=active?.closest('.card')?.dataset.id;
+    render();
+    if(id)searchCards().find(node=>node.dataset.id===id)?.querySelector('.card-title a')?.focus({preventScroll:true});
+  },280);
+}
+function trackBookmarkLink(link,item){
+  const track=e=>{if(!orderMode&&!e.defaultPrevented&&countOpen(local,item.id))refreshPopularity();};
+  link.addEventListener('click',e=>{if(e.button===0)track(e);});
+  link.addEventListener('auxclick',e=>{if(e.button===1)track(e);});
+}
+window.addEventListener('storage',e=>{if(e.key===countsKey||e.key===settingKey||e.key===null)refreshPopularity();});
 let editing=null, sourceInbox=null, editScroll=null, version=0, visibleLimit=PAGE_SIZE, lastScope;
 const iconVersions=new Map();
 const refreshIconButton=$('#refresh-icon'), iconRefreshResult=$('#icon-refresh-result');
@@ -147,7 +168,7 @@ function card(item){
   const title=el('div','card-title'), h=el('h3');h.setAttribute('elementtiming','waymark-bookmark');
   const url=new URL(chosenAddress(item));
   const a=el('a','',item.title);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';a.title=item.title;
-  h.append(a);title.append(h,el('div','domain',url.host));head.append(badge,title);
+  trackBookmarkLink(a,item);h.append(a);title.append(h,el('div','domain',url.host));head.append(badge,title);
   if(state.auth){
     const controls=el('div','card-controls');
     if(orderMode){
@@ -303,7 +324,7 @@ function paintPalette(){
       const section=el('section','palette-results'), title=el('h3','palette-results-title',query?'书签结果':'点选打开书签');
       const all=el('button','palette-more',`在目录中查看 ${matched.length} 项 ↗`);all.type='button';all.addEventListener('click',()=>{state.query=filterQuery.value.trim();showCatalogResults();});title.append(all);section.append(title);
       for(const item of matched.slice(0,paletteKind==='book'?20:4)){
-        const link=el('a','filter-option palette-book');link.href=chosenAddress(item);link.target='_blank';link.rel='noopener noreferrer';link.addEventListener('click',closePalette);
+        const link=el('a','filter-option palette-book');link.href=chosenAddress(item);link.target='_blank';link.rel='noopener noreferrer';trackBookmarkLink(link,item);link.addEventListener('click',closePalette);
         const badge=el('span','filter-option-icon');badge.append(icon('arrow',16));
         const copy=el('span','palette-book-copy');copy.append(el('strong','',item.title),el('small','',`${new URL(item.url).hostname} · ${item.description||item.group}`));
         link.append(badge,copy);section.append(link);
@@ -386,13 +407,14 @@ function render(){
     const grid=el('div','grid');grid.append(...ranked.map(({item})=>card(item)));list.replaceChildren(grid);more();return;
   }
   const byName=new Map();for(const i of matches){if(!byName.has(i.group))byName.set(i.group,[]);byName.get(i.group).push(i);}
+  const popularity=orderMode?null:readPopularity(local);
   let remaining=limit;
   list.replaceChildren(...[...byName].sort((a,b)=>collator.compare(a[0],b[0])).flatMap(([name,items])=>{
     if(!remaining)return [];
     const section=el('section','group-block'), title=el('h3','group-head');title.append(icon('folder',15));
     if(orderMode||state.group===name)title.append(el('span','',name));else{const jump=el('button','group-jump',name);jump.type='button';jump.setAttribute('aria-label',`浏览分组：${name}`);jump.addEventListener('click',()=>pickFilter('group',name));title.append(jump);}
     if(orderMode)dropZone(title,name,null);
-    const grid=el('div','grid'), visible=items.slice(0,remaining);remaining-=visible.length;
+    const grid=el('div','grid'), visible=(popularity?.enabled?popularWithinGroup(items,popularity.counts):items).slice(0,remaining);remaining-=visible.length;
     grid.append(...visible.map(card));section.append(title,grid);return [section];
   }));more();
 }
@@ -405,6 +427,18 @@ window.addEventListener('keydown',e=>{if(e.key==='/'&&!e.altKey&&!e.ctrlKey&&!e.
 const theme=$('#theme'), appearanceDialog=$('#theme-dialog'), packOptions=$('#pack-options'), modeOptions=$('#mode-options');
 const modeNames={auto:'跟随系统',light:'浅色',dark:'深色'};
 const registry=window.WaymarkThemes, motionSwitch=$('#reduce-motion');
+const popularitySwitch=$('#local-popularity'), popularityReset=$('#local-popularity-reset');
+function paintPopularity(){
+  const info=readPopularity(local);popularitySwitch.checked=info.enabled;popularityReset.disabled=!info.counts.size;
+}
+popularitySwitch.addEventListener('change',()=>{
+  try{local.setItem(settingKey,popularitySwitch.checked?'on':'off');}catch{say('当前浏览器无法保存排序偏好。');}
+  render();paintPopularity();
+});
+popularityReset.addEventListener('click',()=>{
+  try{local.removeItem(countsKey);}catch{say('当前浏览器无法清除排序记录。');}
+  render();paintPopularity();popularitySwitch.focus();
+});
 let themeMotionTimer;
 function applyAppearance(key,value){
   const root=document.documentElement;
@@ -438,7 +472,7 @@ for(const entry of registry.catalog){
   tile.append(swatch,text);label.append(input,tile);packOptions.append(label);
 }
 theme.replaceChildren(icon('palette',18));paintAppearance();
-theme.addEventListener('click',()=>{paintAppearance();markReduced();appearanceDialog.showModal();});
+theme.addEventListener('click',()=>{paintAppearance();markReduced();paintPopularity();appearanceDialog.showModal();});
 packOptions.addEventListener('change',e=>{if(e.target.name==='theme-pack')applyAppearance('themePack',e.target.value);});
 modeOptions.addEventListener('change',e=>{if(e.target.name==='color-mode')applyAppearance('theme',e.target.value);});
 document.addEventListener('click',e=>{const b=e.target.closest('button,#sso-entry');if(b&&!b.disabled)feedback(b);});
