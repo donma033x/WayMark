@@ -40,12 +40,19 @@ test('Migrates the old visible order, then persists cross-pin desktop and touch 
       await page.getByRole('button',{name:'管理',exact:true}).click();await page.getByRole('button',{name:'开始排序'}).click();
     }
     const desktop=await browser.newPage({viewport:{width:1360,height:850}});
+    await desktop.addInitScript(()=>{
+      window.orderMotion=0;const animate=Element.prototype.animate;
+      Element.prototype.animate=function(frames,...options){
+        if(this.matches('.card')&&frames[0]?.translate&&frames[1]?.translate==='0 0'&&options[0]?.duration===300)window.orderMotion++;
+        return animate.call(this,frames,...options);
+      };
+    });
     await begin(desktop);await check(desktop,[ids[1],ids[0],ids[2],ids[3]]);
     const card=(page,id)=>page.locator(`[data-id="${id}"]`);
     const target=card(desktop,ids[3]);const r=await target.boundingBox();
     const saved=()=>desktop.getByText('顺序已保存。',{exact:true}).waitFor();
     await card(desktop,ids[1]).dragTo(target,{targetPosition:{x:12,y:r.height-7}});
-    await saved();await check(desktop,[ids[0],ids[2],ids[3],ids[1]]);
+    await saved();await check(desktop,[ids[0],ids[2],ids[3],ids[1]]);assert.ok(await desktop.evaluate(()=>window.orderMotion>0));
     assert.deepEqual(await rows(),[ids[0],ids[3],ids[1]]);
     if(process.env.WAYMARK_SHOTS)await desktop.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-order-desktop.png'),animations:'disabled'});
     await desktop.close();

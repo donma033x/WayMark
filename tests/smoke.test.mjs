@@ -88,17 +88,22 @@ test('only owner sees private titles, URLs, groups, tags and descriptions; CSRF 
   const logout=await req('/api/logout',{method:'POST',cookie});assert.equal(logout.status,200);assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
   await unlisted(await req('/api/bookmarks',{cookie}));
 });
+async function chooseFilter(page,name){
+  await page.locator('#palette-open').click();
+  if(typeof name==='string'&&name.startsWith('# '))await page.locator('#palette-sections').getByRole('button',{name:'标签',exact:true}).click();
+  await page.locator('#filter-options').getByRole('button',{name}).click({timeout:6000});
+}
 test('Chromium desktop: keyboard search, grouping, tags, owner login, private default, and persistent add/edit/delete',async()=>{
   const page=await browser.newPage({viewport:{width:1440,height:980},colorScheme:'light'});
   const issues=[];page.on('pageerror',e=>issues.push(e.message));page.on('console',m=>{if(m.type()==='error')issues.push(m.text());});
   await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'WayMark 项目仓库',exact:true}).getAttribute('href'),'https://github.com/donma033x/WayMark');
-  await page.keyboard.press('/');assert.ok(await page.locator('#search').evaluate(el=>el===document.activeElement));
-  await page.locator('#search').fill('mdn 前端');assert.equal(await page.locator('.card').count(),1);
-  await page.locator('#search').fill('');
-  await page.getByRole('button',{name:/开发/}).click();assert.equal(await page.locator('.card').count(),3);
-  await page.getByRole('button',{name:'# 文档',exact:true}).click();assert.equal(await page.locator('.card').count(),2);
-  await page.getByRole('button',{name:/全部书签/}).click();
+  await page.keyboard.press('/');assert.ok(await page.locator('#filter-query').evaluate(el=>el===document.activeElement));
+  await page.locator('#filter-query').fill('mdn 前端');assert.equal(await page.locator('.palette-book').count(),1);
+  await page.keyboard.press('Escape');
+  await chooseFilter(page,/开发/);assert.equal(await page.locator('.card').count(),3);
+  await chooseFilter(page,'# 文档');assert.equal(await page.locator('.card').count(),2);
+  await chooseFilter(page,/全部书签/);
   if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-desktop.png'),fullPage:true,animations:'disabled'});
   await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.getByLabel('管理密码').fill(pass);
@@ -197,11 +202,11 @@ test('Browser covers keyboard ranking/open, mixed card sizes, private note + add
   const page=await browser.newPage({viewport:{width:1366,height:980},colorScheme:'light',acceptDownloads:true});
   await page.route('https://github.com/',r=>r.fulfill({status:200,body:'Search open interception'}));
   await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
-  await page.keyboard.press('/');await page.locator('#search').fill('GitHub');
-  assert.equal(await page.locator('.keyboard-active h3').textContent(),'GitHub');
-  await page.keyboard.press('ArrowDown');assert.equal(await page.locator('.keyboard-active h3').textContent(),'GitHub');
+  await page.keyboard.press('/');await page.locator('#filter-query').fill('GitHub');
+  assert.equal(await page.locator('.palette-book strong').textContent(),'GitHub');
+  await page.keyboard.press('ArrowDown');assert.ok(await page.locator('.palette-book').evaluate(n=>n===document.activeElement));
   const popupPromise=page.waitForEvent('popup');await page.keyboard.press('Enter');const popup=await popupPromise;await popup.close();
-  await page.keyboard.press('Escape');assert.equal(await page.locator('#search').inputValue(),'');
+  assert.equal(await page.locator('#filter-dialog').isHidden(),true);
   await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByLabel('管理密码').fill(pass);await page.getByRole('dialog').getByRole('button',{name:'登录',exact:true}).click();
   const cookie=await login();
   const data={...fixture,visibility:'public',title:'QA New Editor Card',url:'https://example.org/qa-editor',group:'QA private test group',note:'QA only note on public card',size:'featured',alternates:[{mode:'vpn',label:'QA VPN',url:'http://vault.qa.invalid/vpn'}],pinned:false};
@@ -223,7 +228,7 @@ test('Browser covers keyboard ranking/open, mixed card sizes, private note + add
   await page.locator(`[data-id="${one}"]`).dragTo(page.getByRole('heading',{name:'阅读',exact:true}));await page.getByText('顺序已保存。').waitFor();
   let list=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks;assert.equal(list.find(x=>x.id===one).group,'阅读');assert.equal(list.find(x=>x.id===one).visibility,'public');
   await page.setViewportSize({width:320,height:740});
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),JSON.stringify(await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(x=>x.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(x=>({element:x.tagName,class:x.className,right:Math.round(x.getBoundingClientRect().right)})))));
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'移动 QA Compact',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.getByLabel('移到分组').fill('阅读');
   await dialog.getByRole('button',{name:'移动到分组'}).click();await page.getByText('书签已移动。').waitFor();
@@ -313,31 +318,34 @@ test('Motion: loading skeleton, press and focus feedback in both themes, and OS/
       await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-motion-live-skeleton.png')});
     }
     unblock();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();assert.equal(await page.locator('#results').getAttribute('aria-busy'),'false');assert.equal(await page.locator('.skeleton-card').count(),0);
-    const search=page.locator('#search');await search.focus();
-    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#search-icon')).transform.includes('1.12'));
+    await page.locator('#palette-open').click();await page.locator('#filter-query').focus();
+    assert.equal(await page.locator('#filter-query').evaluate(el=>el===document.activeElement),true);
     if(process.env.WAYMARK_SHOTS&&width===390&&pack==='dawn')await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-motion-live-focus.png')});
+    await page.keyboard.press('Escape');
     if(width===1100){
       const card=page.locator('.card').first();await card.hover();
       await page.waitForFunction(()=>new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.card')).transform).m42<-3);
     }
-    const tag=page.getByRole('button',{name:'# 文档',exact:true});await tag.click();
-    await page.waitForFunction(()=>{const hit=[...document.querySelectorAll('button.tag')].find(x=>x.textContent==='# 文档');return hit?.getAnimations().some(a=>a.effect.getKeyframes().some(k=>k.scale==='1.035'));});
-    assert.equal(await tag.getAttribute('aria-pressed'),'true');
+    await page.locator('#palette-open').click();
+    await page.waitForFunction(()=>document.querySelector('#palette-open').getAnimations().some(a=>a.effect.getKeyframes().some(k=>k.scale==='1.035')));
+    await page.locator('#palette-sections').getByRole('button',{name:'标签',exact:true}).click();
+    await page.locator('#filter-options').getByRole('button',{name:'# 文档',exact:true}).click({timeout:6000});
+    assert.match(await page.locator('#catalog-path').textContent(),/# 文档/);
     const outer=page.locator('html');await page.getByRole('button',{name:'外观设置'}).click();const dialog=page.getByRole('dialog');
     await dialog.getByText('深色',{exact:true}).click();assert.match(await outer.getAttribute('class'),/motion-theme/);
     await dialog.getByLabel('减少动画').check();assert.equal(await outer.getAttribute('data-motion'),'reduce');
     await dialog.getByRole('button',{name:'关闭'}).click();await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
-    assert.equal(await outer.getAttribute('data-motion'),'reduce');await page.getByRole('button',{name:'# 文档',exact:true}).click();
-    assert.equal(await page.getByRole('button',{name:'# 文档',exact:true}).evaluate(el=>el.getAnimations().length),0);
-    assert.equal(await page.locator('#search-icon').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+    assert.equal(await outer.getAttribute('data-motion'),'reduce');await chooseFilter(page,'# 文档');
+    assert.equal(await page.locator('#palette-open').evaluate(el=>el.getAnimations().length),0);
+    assert.equal(await page.locator('.card').first().evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
     await page.close();
   }
   const reduced=await browser.newPage({viewport:{width:390,height:760},reducedMotion:'reduce',colorScheme:'light'});
   await useCatalogFallback(reduced);
   let unblockReduced;const stop=new Promise(r=>{unblockReduced=r;});await reduced.route('**/api/bookmarks',async r=>{await stop;await r.continue();},{times:1});await reduced.goto(base,{waitUntil:'domcontentloaded'});
   await reduced.locator('.skeleton-card').first().waitFor();assert.equal(await reduced.locator('.skeleton-card').first().evaluate(el=>getComputedStyle(el,'::after').animationName),'none');unblockReduced();
-  await reduced.getByRole('link',{name:'GitHub',exact:true}).waitFor();await reduced.getByRole('button',{name:'# 文档',exact:true}).click();
-  assert.equal(await reduced.getByRole('button',{name:'# 文档',exact:true}).evaluate(el=>el.getAnimations().length),0);
+  await reduced.getByRole('link',{name:'GitHub',exact:true}).waitFor();await chooseFilter(reduced,'# 文档');
+  assert.equal(await reduced.locator('#palette-open').evaluate(el=>el.getAnimations().length),0);
   await reduced.getByRole('button',{name:'外观设置'}).click();await reduced.getByRole('dialog').getByText('曙光',{exact:true}).click();assert.ok(!(await reduced.locator('html').getAttribute('class')||'').includes('motion-theme'));await reduced.close();
 });
 
@@ -348,9 +356,9 @@ test('Optional proof video: render the actual interactions on the running Worker
   await useCatalogFallback(page);
   await page.route('**/api/bookmarks',async r=>{await new Promise(resolve=>setTimeout(resolve,850));await r.continue();},{times:1});
   await page.goto(base,{waitUntil:'domcontentloaded'});await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();await page.waitForTimeout(300);
-  await page.locator('#search').focus();await page.waitForTimeout(500);
+  await page.locator('#palette-open').click();await page.locator('#filter-query').focus();await page.waitForTimeout(500);await page.keyboard.press('Escape');
   await page.locator('.card').first().hover();await page.waitForTimeout(620);
-  await page.getByRole('button',{name:'# 文档',exact:true}).click();await page.waitForTimeout(520);
+  await chooseFilter(page,'# 文档');await page.waitForTimeout(520);
   await page.getByRole('button',{name:'外观设置'}).click();await page.waitForTimeout(320);
   await page.getByRole('dialog').getByText('曙光',{exact:true}).click();await page.waitForTimeout(650);
   await page.getByRole('dialog').getByText('深色',{exact:true}).click();await page.waitForTimeout(670);
@@ -396,7 +404,7 @@ test('read-later is independent and private, survives reload, and deletes in one
   assert.equal((await req('/api/read-later')).status,401);
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await page.goto(base);await page.locator('#login-toggle').click();await page.locator('#login-form [name=password]').fill(pass);await page.locator('#password-submit').click();
-  await page.getByRole('button',{name:'稍后读',exact:true}).click();
+  await page.locator('#inbox-tab').click();
   await page.getByRole('textbox',{name:'稍后读网址'}).fill('https://qa-inbox.example/test');await page.getByRole('button',{name:'加入稍后读'}).click();
   await page.getByRole('link',{name:'qa-inbox.example'}).waitFor();
   assert.ok(await page.locator('#catalog').isHidden());
@@ -406,7 +414,7 @@ test('read-later is independent and private, survives reload, and deletes in one
   assert.equal((await req('/api/read-later',{method:'POST',cookie,body:{url:'javascript:void(0)'}})).status,422);
   assert.equal((await (await req('/api/read-later',{method:'POST',cookie,body:{url:'https://qa-inbox.example/test'}})).json()).already,true);
   assert.ok(!(await (await req('/api/export?scope=owner',{cookie})).text()).includes('qa-inbox.example'));
-  await page.reload();await page.getByRole('button',{name:'稍后读',exact:true}).click();await page.getByRole('button',{name:'已读删除 qa-inbox.example'}).click();await page.getByText('暂时没有稍后读链接。').waitFor();
+  await page.reload();await page.locator('#inbox-tab').click();await page.getByRole('button',{name:'移除 qa-inbox.example'}).click();await page.getByText('暂时没有稍后读链接。').waitFor();
   assert.deepEqual((await (await req('/api/read-later',{cookie})).json()).items,[]);
   await page.close();
 });

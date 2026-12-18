@@ -25,31 +25,27 @@
   <div class="topactions">
     <button id="theme" class="iconbutton" type="button" aria-label="外观设置" title="外观设置" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.1a1.9 1.9 0 0 0 1.4-3.2 1.3 1.3 0 0 1 1-2.2H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Zm-4 7h.1m3-3h.1m4 1h.1m2 3h.1"/></svg></button>
     <button id="login-toggle" class="button quiet" type="button">登录</button>
-    <button id="tools-toggle" class="button quiet" type="button" hidden>管理</button>
     <button id="add-top" class="button primary" type="button" hidden>＋ 添加书签</button>
   </div>
 </div></header>
 <div class="shell">
-  <aside class="sidebar" aria-label="分组和可见范围">
-    <div class="section-label">浏览</div>
-    <nav id="views" aria-label="可见范围"></nav>
-    <div class="separator"></div>
-    <div class="section-label">分组</div>
-    <nav id="groups" aria-label="书签分组"></nav>
-    <div class="sidebar-foot"><span class="status-dot"></span><span id="access-label">公开导航</span></div>
-  </aside>
   <main id="main">
+    <nav id="owner-nav" class="owner-nav" aria-label="管理工作区" hidden>
+      <button id="catalog-tab" type="button" aria-pressed="true">目录</button><button id="inbox-tab" type="button" aria-pressed="false">稍后读</button><button id="tools-toggle" type="button">管理</button>
+    </nav>
     <section class="hero" aria-labelledby="title">
       <img aria-hidden="true" class="hero-art" src="/orbit.svg" alt="" width="372" height="225">
       <div class="hero-content"><div class="eyebrow"><span></span> WAYMARK ／ BOOKMARKS</div>
       <h1 id="title">常用网站，随手可达。</h1>
       <p>把喜欢的链接放在一起。需要时，搜一下就能找到。</p>
-      <label class="search" for="search"><span id="search-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-4.35-4.35 M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z"/></svg></span><input id="search" type="search" placeholder="搜索站名、网址、分组或标签" autocomplete="off" enterkeyhint="search" aria-describedby="search-keys"><span id="search-keys" class="sr-only">输入后可用方向键选择，回车打开，Esc 清空。</span><kbd aria-hidden="true">/</kbd></label></div>
+      <button id="palette-open" class="palette-launch" type="button" aria-haspopup="dialog" aria-controls="filter-dialog" aria-expanded="false" disabled>
+        <span id="palette-launch-icon" class="palette-launch-icon" aria-hidden="true"></span><span class="palette-launch-copy"><strong>搜索书签、分组或标签</strong><small>查找 · 筛选 · 直接打开</small></span><kbd aria-hidden="true">⌘ K</kbd><span class="palette-mobile-arrow" aria-hidden="true">↗</span>
+      </button></div>
     </section>
     <section id="catalog" class="catalog" aria-labelledby="results-title">
-      <div class="catalog-head"><div><div class="section-label">目录</div><h2 id="results-title">全部书签</h2></div><span id="results-count" aria-live="polite"></span></div>
+      <div class="catalog-head"><div><div class="section-label">目录</div><h2 id="results-title" tabindex="-1">全部书签</h2></div><span id="results-count" aria-live="polite"></span></div>
+      <div id="catalog-summary" class="catalog-summary" hidden><div id="catalog-path" class="catalog-path" aria-live="polite"></div><button id="catalog-clear" class="button quiet" type="button" hidden>清除筛选</button></div>
       <div id="order-tip" class="order-tip" hidden>排序模式：拖动手柄到任意卡片前后，或拖到分组标题追加。也可点「移动」。<button type="button" id="order-done" class="button quiet">结束排序</button></div>
-      <div id="tags" class="tags" aria-label="按标签筛选"></div>
       <div id="results" class="results" aria-busy="true"></div>
       <template id="loading-skeleton">
         <p class="sr-only" role="status">正在加载书签…</p>
@@ -63,13 +59,23 @@
     <section id="inbox" class="catalog" aria-labelledby="inbox-title" hidden>
       <div class="catalog-head"><div><div class="section-label">私密收件箱</div><h2 id="inbox-title">稍后读</h2></div></div>
       <form id="inbox-form" class="inbox-form"><input name="url" type="url" inputmode="url" required maxlength="2000" aria-label="稍后读网址" placeholder="粘贴网址，例如 https://…"><button type="submit" class="button primary">加入稍后读</button><p class="error" role="alert" hidden></p></form>
-      <p class="hint">临时保存的链接不会出现在书签目录里。看完点「已读删除」。</p>
+      <p class="hint">收集的链接只对你可见。想长期保留就存为书签，不需要的可以移除。</p>
       <div id="inbox-items" aria-live="polite"></div>
     </section>
     <footer class="footer"><span>路标 · WAYMARK</span><button type="button" id="install-app" class="button quiet" hidden>添加到主屏幕</button><a class="footer-profile" href="https://github.com/donma033x/WayMark" target="_blank" rel="noopener noreferrer" aria-label="WayMark 项目仓库" title="WayMark 项目仓库"><img src="/github-mark.svg" width="17" height="17" alt=""></a></footer>
   </main>
 </div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="filter-dialog" class="filter-dialog" aria-labelledby="filter-title">
+  <div class="filter-panel">
+    <header class="filter-head"><div><div class="section-label">WAYMARK / GO TO</div><h2 id="filter-title">快速定位</h2></div><button id="filter-close" type="button" class="iconbutton close" aria-label="关闭快速定位" autofocus>×</button></header>
+    <label class="filter-search"><span id="filter-search-glyph" aria-hidden="true"></span><input id="filter-query" type="search" placeholder="搜索名称、网址、简介、分组或标签…" autocomplete="off" enterkeyhint="search" aria-label="搜索书签、范围、分组或标签"></label>
+    <div id="palette-sections" class="palette-sections" role="group" aria-label="缩小到指定分类"></div>
+    <div id="filter-options" class="filter-options"></div>
+    <p id="filter-empty" class="filter-empty" role="status" hidden>没有匹配的选项</p>
+    <div class="palette-foot" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> 移动</span><span><kbd>↵</kbd> 选择</span><span><kbd>Esc</kbd> 退出</span></div>
+  </div>
+</dialog>
 <dialog id="link-audit-dialog" aria-labelledby="link-audit-title"><div class="form">
   <header class="dialog-head"><h2 id="link-audit-title">死链巡检</h2><button type="button" class="iconbutton close" aria-label="关闭">×</button></header>
   <p class="hint">约每周从服务器检查一次公网 HTTPS 主地址，含私密书签。不会检查内网、带凭据的地址、自定义端口或备用地址。</p>

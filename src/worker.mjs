@@ -223,9 +223,10 @@ async function importAction(request,env,path){
   ), room AS MATERIALIZED (SELECT count(*) AS used,COALESCE(sum(${storedBytes}),0) AS bytes FROM bookmarks)
   INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,display_order,created_at,updated_at)
   SELECT json_extract(v,'$[0]'),json_extract(v,'$[1]'),url,json_extract(v,'$[3]'),json_extract(v,'$[4]'),json_extract(v,'$[5]'),json_extract(v,'$[6]'),json_extract(v,'$[7]'),json_extract(v,'$[8]'),json_extract(v,'$[9]'),json_extract(v,'$[10]'),COALESCE((SELECT max(display_order) FROM bookmarks),0)+(idx+1)*10,?,?
-  FROM incoming WHERE (SELECT used FROM room)+(SELECT count(*) FROM incoming)<=${MAX_BOOKMARKS} AND (SELECT bytes FROM room)+?<=${MAX_CATALOG_BYTES} AND NOT EXISTS (SELECT 1 FROM bookmarks AS b JOIN incoming AS i ON b.url=i.url)`).bind(payload,now,now,byteDelta).run();
-  if(result.meta.changes!==plan.rows.length)fail(409,'目录已变化或达到容量上限，未导入任何条目。');
-  return json({...summary,added:result.meta.changes});
+  FROM incoming WHERE (SELECT used FROM room)+(SELECT count(*) FROM incoming)<=${MAX_BOOKMARKS} AND (SELECT bytes FROM room)+?<=${MAX_CATALOG_BYTES} AND NOT EXISTS (SELECT 1 FROM bookmarks AS b JOIN incoming AS i ON b.url=i.url) RETURNING id`).bind(payload,now,now,byteDelta).all();
+  // D1 change metrics can include trigger writes; count the bookmark rows themselves.
+  if(result.results.length!==plan.rows.length)fail(409,'目录已变化或达到容量上限，未导入任何条目。');
+  return json({...summary,added:result.results.length});
 }
 function validId(id){return typeof id==='string' && (uuid.test(id)||seedId.test(id));}
 async function move(request,env){
@@ -413,9 +414,20 @@ async function api(request, env, url, settings) {
   if (path === '/api/bookmarks' && method === 'POST') {
     if (!await authenticated(request,env)) fail(401,'请先登录。');
     const body=await readJSON(request), values=validate(body), check=checkSetting(body)??0;
-    const id=crypto.randomUUID(), now=epoch();
-    const result=await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id,...values,now,now,check,values[6],values[3],values[3],byteLen(values),check).run();
-    if(!result.meta.changes)fail(409,'书签数量、存储容量或在线检查数已达到上限。');
+    const id=crypto.randomUUID(), now=epoch(), source=body.sourceInbox??null;
+    if(source!==null&&(typeof source!=='string'||!uuid.test(source)))fail(422,'稍后读链接无效。');
+    const insert=env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES}) AND (? IS NULL OR (EXISTS(SELECT 1 FROM read_later WHERE id=?) AND NOT EXISTS(SELECT 1 FROM bookmarks WHERE url=?)))`).bind(id,...values,now,now,check,values[6],values[3],values[3],byteLen(values),check,source,source,values[1]);
+    let result;
+    if(source){
+      [result]=await env.DB.batch([insert,env.DB.prepare('DELETE FROM read_later WHERE id=? AND EXISTS(SELECT 1 FROM bookmarks WHERE id=?)').bind(source,id)]);
+    }else result=await insert.run();
+    if(!result.meta.changes){
+      if(source){
+        if(!await env.DB.prepare('SELECT 1 FROM read_later WHERE id=?').bind(source).first())fail(404,'这条稍后读链接已不存在。');
+        if(await env.DB.prepare('SELECT 1 FROM bookmarks WHERE url=?').bind(values[1]).first())fail(409,'已有相同网址的书签，未覆盖内容，也未移除稍后读链接。');
+      }
+      fail(409,'书签数量、存储容量或在线检查数已达到上限。');
+    }
     if(check)await checkBookmarkNow(env.DB,id,values[1]).catch(()=>{}); // Cron retries if storing the result failed.
     return json({id},201);
   }

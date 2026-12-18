@@ -38,7 +38,8 @@ test('Mobile POST share stages a draft; user confirms once and password login co
     if(process.env.WAYMARK_SHOTS)await phone.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-share-phone.png')});
     await phone.getByRole('button',{name:'登录后保存'}).click();await phone.getByLabel('管理密码').fill(password);await phone.locator('#password-submit').click();
     await phone.getByText('已加入稍后读。').waitFor();assert.equal(await count(),1);
-    await phone.locator('#inbox-items').getByRole('link',{name:/demo.site/}).waitFor();
+    await phone.locator('#inbox-tab').click();
+    await phone.locator('#inbox-items').getByRole('link',{name:'From Android',exact:true}).waitFor();
     const fragment=new URLSearchParams({'waymark-share':'https://demo.site/second',title:'Second page',save:'bookmark'});
     await phone.goto(base+'/?from=extension#'+fragment);await phone.getByRole('dialog',{name:'保存分享链接'}).waitFor();
     await phone.getByRole('button',{name:'继续添加书签'}).click();

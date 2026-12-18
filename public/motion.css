@@ -1,7 +1,7 @@
 /* Independently authored Waymark feedback. A preference in the page and the OS each suppress motion. */
 :root{--motion-fast:135ms;--motion-theme-speed:285ms;--motion-snap:cubic-bezier(.2,.75,.28,1);--motion-theme-ease:cubic-bezier(.24,.7,.27,1)}
-.button,.iconbutton,.edit-button,.navitem,.tag{transition:scale var(--motion-fast) var(--motion-snap),background-color var(--motion-fast),border-color var(--motion-fast)}
-.button:active,.iconbutton:active,.edit-button:active,.navitem:active,.tag:active{scale:.965}
+.button,.iconbutton,.edit-button{transition:scale var(--motion-fast) var(--motion-snap),background-color var(--motion-fast),border-color var(--motion-fast)}
+.button:active,.iconbutton:active,.edit-button:active{scale:.965}
 html[data-theme-pack] .card{transition:transform 200ms var(--motion-snap),box-shadow 200ms var(--motion-snap),border-color 170ms var(--motion-snap)}
 html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(0) scale(.985)}
 .card .open-arrow{transition:transform 185ms var(--motion-snap)}
@@ -10,6 +10,7 @@ html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(
  .results:not(.ordering) .card:hover .open-arrow{transform:translate(2px,-2px)}
  html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(0) scale(.985)}
 }
+.results.ordering{overflow-x:clip;overflow-clip-margin:10px}
 .results.ordering .card{transform:none!important}
 .search{transition:box-shadow 230ms var(--motion-snap),border-color 200ms var(--motion-snap)}
 .search:focus-within{border-color:var(--focus);box-shadow:0 0 0 5px color-mix(in srgb,var(--focus) 18%,transparent),var(--shadow)}
@@ -20,7 +21,7 @@ html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(
 .motion-switch:checked{background:var(--accent);border-color:var(--accent)}
 .motion-switch:checked::before{transform:translateX(14px);background:var(--on-accent)}
 .form .motion-preference{min-height:32px;padding-inline:2px}
-.motion-theme :is(body,.topbar,.hero,.button,.iconbutton,.navitem,.tag,.search,.card,dialog,.pack-tile,.mode-options,.marker){transition:background-color var(--motion-theme-speed) var(--motion-theme-ease),color var(--motion-theme-speed) var(--motion-theme-ease),border-color var(--motion-theme-speed) var(--motion-theme-ease),box-shadow var(--motion-theme-speed) var(--motion-theme-ease)}
+.motion-theme :is(body,.topbar,.hero,.button,.iconbutton,.search,.card,dialog,.pack-tile,.mode-options,.marker){transition:background-color var(--motion-theme-speed) var(--motion-theme-ease),color var(--motion-theme-speed) var(--motion-theme-ease),border-color var(--motion-theme-speed) var(--motion-theme-ease),box-shadow var(--motion-theme-speed) var(--motion-theme-ease)}
 .motion-theme .hero-art{animation:waymark-art-in 330ms var(--motion-snap) both}
 @keyframes waymark-art-in{from{opacity:0;transform:translateY(4px)}to{transform:translateY(0)}}
 .skeletons{opacity:1;animation:waymark-placeholder-in 160ms ease-out 120ms both;pointer-events:none}
@@ -36,8 +37,18 @@ html[data-theme-pack] .results:not(.ordering) .card:active{transform:translateY(
 @media(max-width:350px){.skeleton-card:nth-child(2){display:none}}
 :root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 :root[data-motion="reduce"] .card, :root[data-motion="reduce"] .card .open-arrow, :root[data-motion="reduce"] #search-icon{transform:none!important}
-:root[data-motion="reduce"] :is(.button,.iconbutton,.edit-button,.navitem,.tag){scale:1!important}
+:root[data-motion="reduce"] :is(.button,.iconbutton,.edit-button){scale:1!important}
 @media(prefers-reduced-motion:reduce){
  html[data-theme-pack] .card,html[data-theme-pack] .card .open-arrow,#search-icon{transform:none!important}
- :is(.button,.iconbutton,.edit-button,.navitem,.tag){scale:1!important}
+ :is(.button,.iconbutton,.edit-button){scale:1!important}
 }
+:root[data-catalog-motion] .card{--card-glow:color-mix(in srgb,var(--focus) 29%,transparent)}
+:root[data-theme-pack="dawn"][data-catalog-motion] .card{--card-glow:color-mix(in srgb,var(--signal) 37%,transparent)}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+ :root[data-catalog-motion="palette"]:not([data-motion="reduce"]) .results:not(.ordering) .card:hover{transform:translateY(-4px);border-color:var(--card-inset);box-shadow:0 8px 24px var(--card-glow)}
+}
+@media(prefers-reduced-motion:no-preference){
+ :root[data-catalog-motion]:not([data-motion="reduce"]) .results:not(.ordering) .card:active{transform:translateY(1px) scale(.98);border-color:var(--card-inset);box-shadow:none}
+ :root[data-catalog-motion]:not([data-motion="reduce"]) .filter-dialog[open]{animation:palette-enter 190ms var(--motion-snap) both}
+}
+@keyframes palette-enter{from{transform:translateY(9px) scale(.985);opacity:.7}to{transform:none;opacity:1}}

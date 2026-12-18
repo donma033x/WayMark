@@ -32,8 +32,6 @@ html[data-theme-pack="dawn"] .hero h1{font-size:clamp(28px,4.1vw,58px);letter-sp
 html[data-theme-pack="dawn"] .hero .eyebrow{display:inline-flex;justify-content:center;background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:6px 10px;margin-bottom:14px}
 html[data-theme-pack="dawn"] .hero-art{inset:0;width:100%;max-width:none;height:100%;object-fit:cover;object-position:center center;opacity:.7}
 html[data-theme-pack="dawn"] .search{margin-inline:auto;text-align:left;border-radius:15px}
-html[data-theme-pack="dawn"] .tag[aria-pressed="true"]{box-shadow:0 2px 4px #0002}
-html[data-theme-pack="dawn"] .navitem[aria-pressed="true"]{border-color:var(--line);box-shadow:inset 2px 0 var(--signal)}
 html[data-theme-pack="dawn"] .card{background-image:linear-gradient(140deg,#ffffff09,transparent 65%)}
 html[data-theme-pack="dawn"] .card:hover{transform:translateY(-2px);border-color:var(--signal)}
 html[data-theme-pack="dawn"] .card:active{transform:translateY(0)}

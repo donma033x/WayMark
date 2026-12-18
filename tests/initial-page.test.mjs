@@ -67,7 +67,7 @@ test('Guest HTML renders without JavaScript, hydrates without the startup API, a
     await page.goto(base);await page.waitForFunction(()=>performance.getEntriesByName('waymark-catalog-ready').length>0);
     await page.getByRole('link',{name:marker,exact:true}).waitFor();assert.equal(apiRequests,0);
     assert.equal(await page.locator('#initial-catalog').count(),0);
-    await page.getByRole('searchbox').fill('harmless');assert.equal(await page.locator('.card').count(),1);
+    await page.locator('#palette-open').click();await page.getByRole('searchbox').fill('harmless');await page.getByRole('button',{name:/在目录中查看/}).click();assert.equal(await page.locator('.card').count(),1);
     assert.equal((await page.locator('.card h3 a').textContent()),marker);
     if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-hydrated-desktop.png'),animations:'disabled'});
     await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByLabel('管理密码').fill(password);await page.locator('#password-submit').click();
