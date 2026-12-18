@@ -1,3 +1,4 @@
+import {allowLoginAttempt} from './login-limit.mjs';
 import {createLocalJWKSet,jwtVerify} from 'jose';
 const TRANSACTION_COOKIE='__Host-waymark-oidc';
 const END='/auth/oidc/callback';
@@ -70,8 +71,7 @@ export async function handleOIDC(request,env,{security,createSession}){
   if(!config||request.method!=='GET')return deny();
   try {
     if(url.pathname==='/auth/oidc/start'){
-      const limit=await env.LOGIN_LIMIT.limit({key:`waymark:oidc:${request.headers.get('CF-Connecting-IP')||'local'}`});
-      if(!limit.success)return deny();
+      if(!await allowLoginAttempt(request,env,'oidc'))return deny();
       const provider=await discover(config);
       const state=random(), nonce=random(), verifier=random(), stamp=now();
       const stateDigest=await digest(state);

@@ -1,6 +1,8 @@
 node_modules/
 .wrangler/
-dist/
+dist/*
+!dist/waymark-single-file.js
+!dist/waymark-d1.sql
 .dev.vars*
 .env*
 playwright-report/

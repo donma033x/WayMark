@@ -1,0 +1,37 @@
+# 其它部署方法
+
+第一次部署时，推荐先试 [Deploy to Cloudflare](../README.md#部署到-cloudflare)：不用装开发工具。以下方法分别适合跟随现有仓库、在网页里粘贴代码、自己用终端部署。
+
+## 连接现有 GitHub 仓库
+
+1. 在 Cloudflare 的 **D1** 页面创建一个名为 `waymark` 的数据库。如果已经有这个项目专用的库，不用再建。库用了别的名字，就先把仓库 `wrangler.jsonc` 中 `DB` 的 `database_name` 改成那个名字。
+2. 在 **Workers & Pages → Create application** 选 **Import a repository**，选你的仓库。Worker 名称填 `waymark`，与配置保持一致。生产分支选 `main`，根目录用仓库根目录，不需要框架预设。构建命令可以留空，部署命令填 `npm run deploy`。不要把其他分支的预览部署接到这个正式数据库。
+3. 点 Deploy。打开构建日志确认部署成功，再到 [第一次登录](../README.md#第一次登录) 设置密码。以后推送到 `main` 就会自动部署。
+
+点击 README 的按钮是另一条路：Cloudflare 会建立一份新仓库、创建并绑定 D1。若设置页没有自动填部署命令，同样请填 `npm run deploy`。部署命令会先为 `DB` 应用尚未执行的迁移，再发布 Worker。普通 Workers Builds 的默认令牌权限列表没有 D1；如果构建日志显示没有数据库权限，在 **Settings → Build** 为构建选择一个只限目标账号、带 **Workers Scripts: Edit** 与 **D1: Edit** 的 Cloudflare 用户 API token。不要把它放进仓库。绑定后的数据库不会随每次更新重建。
+
+## 手动粘贴单文件
+
+不需要 GitHub 授权、Node.js 或命令行。代码已经打成一个文件，主题、脚本和图片都在里面，但书签数据仍需要 D1。
+
+1. 在 Cloudflare 的 **D1** 中新建空库 **`waymark`**。打开这个库的 **Console**，把 [初始化 SQL](../dist/waymark-d1.sql) 的原始文本粘进去运行。如果页面一次只收一条，就按文件顺序逐条运行，有报错就先停。最后运行 `SELECT COUNT(*) FROM bookmarks;`，新库应返回 `7`。这份 SQL 只给新库用，不要在已有书签的库里重跑。
+2. 进入 **Workers & Pages → Create application**，选 **Hello World** 创建 Worker。打开它的 **Bindings → Add binding → D1 database**，变量名填大写 **`DB`**，数据库选刚才的 `waymark`。
+3. 点 Worker 的 **Edit code**。打开 [单文件 Worker](../dist/waymark-single-file.js)，点 **Raw** 或下载原始文件。复制整个文件，用它替换编辑器里现有的代码，点 **Deploy**。不用上传其它文件，也不要把 SQL 粘到代码编辑器里。
+4. 打开 Cloudflare 给的 `workers.dev` 地址。能看到公开书签后，再按 [第一次登录](../README.md#第一次登录) 设置管理密码。
+
+这种方式不会随 Git 更新。以后换新脚本前先备份；如果新版本包含数据库迁移，只执行尚未执行的迁移，不要重新初始化。
+
+## Wrangler 部署
+
+下载并解压仓库，安装 [Node.js 22 或更新的 LTS 版本](https://nodejs.org/en/download)。在包含 `README.md` 的目录打开终端，依次运行：
+
+```sh
+npm ci
+npx wrangler login
+npx wrangler d1 create waymark --no-update-config
+npm run deploy
+```
+
+第二条命令会打开浏览器。登录你的 Cloudflare 账户后回到终端；有多个账号时用 `npx wrangler whoami` 核对。若已有这个站点专用的 `waymark` 数据库，就跳过创建。库名不同先更新 `wrangler.jsonc` 中 `DB` 的 `database_name`。最后打开 `workers.dev` 地址，按 [第一次登录](../README.md#第一次登录) 设置密码。升级时保留原数据库，执行 `npm run deploy`。
+
+有自定义域名，可以到 Worker 的 **Settings → Domains & Routes → Add → Custom Domain** 添加，已经被其它服务使用的地址不要覆盖。

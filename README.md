@@ -2,6 +2,8 @@
 
 路标是一个可以放在 Cloudflare 上的个人网址导航。把常用网站存成卡片，下次按分组、标签或关键词找。公开书签谁都能看，私密书签只有你登录后能看。
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Fdonma033x%2FWayMark)
+
 ## 打开之后怎么用
 
 - **加书签**：点右上角「登录」，再点「添加书签」。填名称和网址，分组可以选已有的，也可以直接输一个新名字。标签用逗号分开。新书签默认私密，想给别人看再改成公开。
@@ -9,59 +11,20 @@
 - **整理和备份**：点「管理」可以排序、导入和导出。电脑可以拖卡片，手机点「移动」。分享时选「导出公开书签」；「下载完整备份」也会带上私密内容，只留给自己。
 - **换外观**：点右上角的调色盘，在「松林」和「曙光」之间切换。也可以选浅色、深色或跟随系统，或者打开「减少动画」。设置只保存在这台设备的浏览器里。
 
-## 第一次部署到 Cloudflare
+## 部署到 Cloudflare
 
-用自己的 Cloudflare 账号，选免费方案就够了。不用租服务器，也不用先买域名。
+**第一次用，点上面的 Deploy to Cloudflare。** 登录 Cloudflare，授权 GitHub，选好部署账号和仓库名，然后点 Deploy。Cloudflare 会在你的 GitHub 帐号里建一个副本，给站点绑定存书签的 D1 数据库，并部署到 `workers.dev`。不需要装 Node.js、开终端或买域名；在 Cloudflare 里选免费方案即可。
 
-1. 安装 [Node.js 22 或更新的 LTS 版本](https://nodejs.org/en/download)。在本仓库点 **Code → Download ZIP**，解压。想用已打包的版本，可以去 [Releases](https://github.com/donma033x/WayMark/releases)。
-2. 打开解压后能看到 `README.md` 的文件夹，并在这里打开终端。在 Windows，可以在文件夹地址栏输入 `cmd` 回车。依次运行：
+- **以后怎么更新？** 你自己仓库的 `main` 一有新代码，Cloudflare 就会重新部署。这里指你仓库里的更新，不是自动同步 WayMark 原仓库的人改了什么。
+- **仓库已经在你账号里？** 不必用按钮再建一份。用 [连接现有仓库](docs/deploy.md#连接现有-github-仓库)，以后推送 `main` 一样会自动部署。
+- **不想授权 GitHub？** 用 [手动粘贴单文件](docs/deploy.md#手动粘贴单文件)。全程在网页里操作，但要手动建数据库、粘贴两份文件，之后也不会自动更新。
+- **习惯用命令行？** 看 [Wrangler 部署](docs/deploy.md#wrangler-部署)。
 
-   ```sh
-   npm ci
-   npx wrangler login
-   ```
+### 第一次登录
 
-   第二条命令会打开浏览器。登录你的 Cloudflare 账号，按页面提示授权，再回到终端。如果你有多个 Cloudflare 账号，先运行 `npx wrangler whoami` 确认用的是哪个。
-3. 运行 `npx wrangler d1 create waymark --no-update-config`。这是存书签用的数据库。命令会给你一个 `database_id`。用文本编辑器打开项目里的 `wrangler.jsonc`，把 `database_id` 后面那串全零换成返回的 ID（保留引号），然后保存。如果你已经为这个站点建过数据库，运行 `npx wrangler d1 list` 找回它的 ID，不用再建一次。
-4. 回到终端，依次运行：
-
-   ```sh
-   npm run db:remote
-   npx wrangler deploy
-   ```
-
-   打开终端给出的 `workers.dev` 网址。第一次会看到几条示例书签。要新增或编辑，先按下面的方法设一个管理密码。
-
-### 设置管理密码
-
-用密码管理器生成并保存一个 **至少 24 位的随机密码**，用字母和数字即可。不要用 Cloudflare 的登录密码。选下面对应系统的命令，按提示输入刚保存的密码；输入时屏幕上不会显示字符。
-
-<details>
-<summary>Windows</summary>
-
-在刚才的终端输入 `powershell` 回车，再逐行运行：
-
-```powershell
-$p = Read-Host '路标管理密码' -AsSecureString
-$h = [System.Net.NetworkCredential]::new('', $p).Password | node scripts/set-admin.mjs
-if ($LASTEXITCODE -eq 0 -and $h) { $h | npx.cmd wrangler secret put ADMIN_VERIFIER }
-Remove-Variable p,h
-```
-
-</details>
-
-<details>
-<summary>macOS / Linux</summary>
-
-```bash
-bash -c 'read -r -s -p "路标管理密码: " p; printf "\n" >&2; h=$(printf "%s" "$p" | node scripts/set-admin.mjs) || exit 1; unset p; printf "%s\n" "$h" | npx wrangler secret put ADMIN_VERIFIER'
-```
-
-</details>
-
-运行成功后刷新网站，点「登录」即可。建议先加一条不含真实隐私的私密书签，再开无痕窗口确认它看不到。以后想换密码，重新运行本节命令就行。
-
-有自己的域名，可以在 Cloudflare 的 Worker 页面进 **Settings → Domains & Routes → Add → Custom Domain**。如地址上已有其他服务，先保留能用的 `workers.dev` 地址，不要直接覆盖。已经跑过的站点升级时，保留原数据库 ID，重新运行上面的第 4 步。
+1. 打开部署好的网站，在网址后面加 `/prepare-admin`。用密码管理器生成并保存一个至少 24 位的随机管理密码，把它填进去，再点「生成校验值」。密码只在你当前的浏览器里计算，不会上传。
+2. 在 Cloudflare 打开这个 Worker 的 **Settings → Variables and Secrets**，添加一项 **Secret**，名字是 `ADMIN_VERIFIER`。填入上一步生成的**校验值**，不要填密码。保存并部署。
+3. 回到网站首页，点「登录」，使用你保存的**原密码**。可以先加一条没有真实隐私的私密书签，再开无痕窗口确认它看不到。
 
 ### 可选：单点登录
 
@@ -69,7 +32,7 @@ bash -c 'read -r -s -p "路标管理密码: " p; printf "\n" >&2; h=$(printf "%s
 
 ## 给想改代码的人
 
-本地预览：`npm ci`、`npm run db:local`、`npm run dev`。跑测试前先执行 `npx playwright install chromium`，再执行 `npm test`。本地数据库和线上数据分开。
+本地预览：`npm ci`、`npm run db:local`、`npm run dev`。`npm run build:single` 生成手动粘贴用的 JS 和 SQL。跑测试前先执行 `npx playwright install chromium`，再执行 `npm test`。本地数据库和线上数据分开。
 
 页面和样式在 `public/`，Worker 接口在 `src/`，数据库迁移在 `migrations/`，测试在 `tests/`。
 

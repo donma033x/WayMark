@@ -1,3 +1,4 @@
+import {allowLoginAttempt} from './login-limit.mjs';
 import {handleOIDC,oidcSettings,oidcIdentityKey} from './oidc.mjs';
 const encoder = new TextEncoder();
 const SESSION = '__Host-waymark';
@@ -196,9 +197,7 @@ async function api(request, env, url) {
   if (path === '/api/login' && method === 'POST') {
     const options=await loginOptions(env,url);
     if(!options.password)fail(options.sso?403:503,options.sso?'本站只支持 SSO 登录。':'登录还未配置。');
-    if(!env.LOGIN_LIMIT)fail(503,'登录暂时不可用。');
-    const limiter = await env.LOGIN_LIMIT.limit({key:`waymark:${request.headers.get('CF-Connecting-IP') || 'local'}`});
-    if (!limiter.success) return json({error:'尝试次数过多，请稍后再试。'},429,{'Retry-After':'60'});
+    if (!await allowLoginAttempt(request,env,'password')) return json({error:'尝试次数过多，请稍后再试。'},429,{'Retry-After':'60'});
     const {password} = await readJSON(request);
     if (typeof password !== 'string' || password.length > 300) fail(401, '密码不正确。');
     const [salt,hex] = env.ADMIN_VERIFIER.split('.');

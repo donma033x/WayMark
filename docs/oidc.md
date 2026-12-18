@@ -16,7 +16,7 @@ https://nav.example.com/auth/oidc/callback
 
 ## 2. 按实际地址填配置
 
-在 `wrangler.jsonc` 顶层加 `vars`，把下面的示例换成自己的值。不要把客户端密钥也写进去。
+在 Cloudflare 打开 Worker 的 **Settings → Variables and Secrets**，逐条加入下面的文本变量，示例要换成自己的值。也可以在 `wrangler.jsonc` 顶层加 `vars` 由代码管理。不要把客户端密钥放进文本变量或源文件。
 
 ```jsonc
 "vars": {
@@ -31,10 +31,10 @@ https://nav.example.com/auth/oidc/callback
 - 使用其它 OIDC 服务时，删掉 `OIDC_CASDOOR_APP`。`OIDC_ISSUER` 使用服务给出的准确签发方（末尾不加 `/`）。签名算法默认 `RS256`，可用 `OIDC_SIGNING_ALG` 修改；客户端认证默认 `client_secret_post`，也可把 `OIDC_TOKEN_AUTH_METHOD` 设为 `client_secret_basic`。授权、令牌和公钥地址必须与签发方同源。
 - `OIDC_REDIRECT_ORIGINS` 只填网站地址，不含回调路径。有多个入口时用逗号分开。`OIDC_LABEL` 可改按钮上的「SSO 登录」。
 
-按 README 中的部署步骤更新站点。然后在终端运行 `npx wrangler secret put OIDC_CLIENT_SECRET`，按提示填路标自己的客户端密钥。刷新站点，先用管理员账号验证能看到私密书签，再用另一个账号确认不能进入管理区。
+在同一个页面加一项 **Secret**，命名为 `OIDC_CLIENT_SECRET`，填路标自己的客户端密钥，然后保存并部署。刷新站点，先用管理员账号验证能看到私密书签，再用另一个账号确认不能进入管理区。
 
 ## 3. 决定是否保留密码
 
-默认保留已经设置的管理密码。想只用 SSO，在 `vars` 中加 `"PASSWORD_LOGIN_DISABLED": "true"` 并重新部署。只有管理员用当前域名和配置成功完成过一次 SSO 登录，路标才会把已配置的密码入口藏起来并拒绝密码登录。
+默认保留已经设置的管理密码。想只用 SSO，添加文本变量 `PASSWORD_LOGIN_DISABLED`，值为 `true`，保存并重新部署。只有管理员用当前域名和配置成功完成过一次 SSO 登录，路标才会把已配置的密码入口藏起来并拒绝密码登录。
 
-请保留 `ADMIN_VERIFIER`，如果登录服务之后出了问题，把开关改回 `"false"` 再部署就能恢复密码入口。更换域名或客户端信息后，要重新验证一次。退出路标只结束路标会话，不会退出其它站点。
+请保留 `ADMIN_VERIFIER`，如果登录服务之后出了问题，把变量改回 `false` 再部署就能恢复密码入口。更换域名或客户端信息后，要重新验证一次。退出路标只结束路标会话，不会退出其它站点。

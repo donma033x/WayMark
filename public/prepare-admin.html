@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN" data-theme-pack="forest" data-theme="auto">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>设置路标管理密码</title>
+<link rel="stylesheet" href="/themes/forest.css"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/themes/dawn.css"><script src="/themes/registry.js"></script>
+<link rel="stylesheet" href="/prepare-admin.css"><script type="module" src="/prepare-admin.js"></script></head>
+<body><main class="setup-panel form">
+<a class="setup-back" href="/">返回路标</a>
+<h1>设置管理密码</h1>
+<p>用密码管理器生成至少 24 位的随机密码并保存。粘贴到下面的位置，页面会在当前浏览器里计算一个校验值。密码不会被发送或保存。</p>
+<label>路标管理密码<input type="password" id="setup-password" minlength="24" maxlength="300" autocomplete="new-password" spellcheck="false" autocapitalize="none"></label>
+<button type="button" id="setup-generate" class="button primary">生成校验值</button>
+<p id="setup-error" role="alert" class="error" hidden></p>
+<div class="form" id="setup-output" hidden>
+  <label>校验值<textarea id="setup-value" rows="3" readonly spellcheck="false"></textarea></label>
+  <button type="button" id="setup-copy" class="button quiet">复制校验值</button>
+  <p class="hint" id="setup-status" role="status">在 Cloudflare Worker 的变量和密钥里新增名为 ADMIN_VERIFIER 的密钥，只粘贴校验值，不要粘贴密码。保存并部署后，用原密码登录路标。</p>
+</div>
+<noscript><p>需要开启 JavaScript 才能在本机计算校验值。</p></noscript>
+</main></body></html>
