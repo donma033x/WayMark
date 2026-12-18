@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "路标 · WayMark 快速收藏",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "把正在浏览的网页送到自己的路标，不授予扩展跨站访问或读取登录状态的权限。",
   "action": {
     "default_popup": "popup.html",
@@ -9,7 +9,8 @@
   },
   "permissions": [
     "activeTab",
-    "storage"
+    "storage",
+    "contextMenus"
   ],
   "commands": {
     "_execute_action": {
@@ -18,5 +19,9 @@
       },
       "description": "保存当前网页"
     }
+  },
+  "background": {
+    "service_worker": "background.mjs",
+    "type": "module"
   }
 }
