@@ -23,6 +23,10 @@ test('Unified catalog navigation handles large and small libraries with no overf
       const page=await browser.newPage({viewport:{width,height:820},isMobile:width===390,hasTouch:width===390,reducedMotion:'reduce'});
       await page.addInitScript(theme=>{localStorage.setItem('waymark-theme-pack',theme);localStorage.setItem('waymark-theme',theme==='dawn'?'dark':'light');},theme);
       await page.goto(base);await page.locator('#palette-open:enabled').waitFor();
+      const trail=page.locator('#catalog-summary'), clear=page.locator('#catalog-clear');
+      assert.equal(await trail.isHidden(),true);assert.equal(await clear.isHidden(),true);
+      const shot=async name=>{if(process.env.WAYMARK_FILTER_TRAIL_SHOTS&&theme==='dawn')await page.screenshot({path:`${process.env.WAYMARK_FILTER_TRAIL_SHOTS}/${width}-${name}.png`,animations:'disabled'});};
+      await shot('default');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.locator('#palette-open').click();
       const bookTab=page.locator('#palette-sections').getByRole('button',{name:'书签',exact:true});
@@ -34,16 +38,20 @@ test('Unified catalog navigation handles large and small libraries with no overf
       assert.equal(await page.locator('#filter-options .palette-results').count(),1);
       await page.locator('#filter-query').fill('跨平台');assert.ok(await bookLinks.count()>0);
       await page.locator('#filter-query').fill('');assert.equal(await bookLinks.count(),20);
-await page.locator('#palette-sections button').filter({hasText:'分组'}).click();
+      await page.locator('#palette-sections button').filter({hasText:'分组'}).click();
       assert.equal(await page.locator('.filter-option:visible').count(),21);
       await page.locator('#filter-query').fill('我的收藏');await page.locator('#filter-query').press('ArrowDown');await page.keyboard.press('Enter');
       assert.match(await page.locator('#catalog-path').textContent(),/我的收藏/);
+      assert.equal(await trail.isVisible(),true);assert.equal(await clear.isVisible(),true);await shot('filtered');
       assert.equal(await page.locator('.card').count(),1);
       await page.locator('#palette-open').click();await bookTab.click();assert.equal(await bookLinks.count(),1);await page.keyboard.press('Escape');
       assert.equal(await page.locator('.card').first().evaluate(node=>node.getAnimations().length),0);
-      await page.locator('#catalog-clear').click();await page.locator('#palette-open').click();await page.locator('#palette-sections button').filter({hasText:'标签'}).click();
+      await clear.click();assert.equal(await trail.isHidden(),true);await page.locator('#palette-open').click();await page.locator('#palette-sections button').filter({hasText:'标签'}).click();
       assert.equal(await page.locator('.filter-option:visible').count(),31);
-      await page.keyboard.press('Escape');assert.equal(await page.locator('#palette-open').getAttribute('aria-expanded'),'false');
+      await page.locator('#filter-options').getByRole('button',{name:'# 灵感',exact:true}).click();assert.equal(await trail.isVisible(),true);assert.match(await trail.textContent(),/# 灵感/);await clear.click();assert.equal(await trail.isHidden(),true);
+      await page.locator('#palette-open').click();await page.locator('#filter-options').getByRole('button',{name:/^公开书签/}).click();assert.equal(await clear.isVisible(),true);assert.match(await trail.textContent(),/公开书签/);await clear.click();assert.equal(await trail.isHidden(),true);
+      await page.locator('#palette-open').click();await page.locator('#filter-query').fill('跨平台');await page.getByRole('button',{name:/在目录中查看/}).click();assert.equal(await clear.isVisible(),true);assert.match(await trail.textContent(),/搜索：跨平台/);await clear.click();assert.equal(await trail.isHidden(),true);
+      await page.locator('#palette-open').click();await page.keyboard.press('Escape');assert.equal(await page.locator('#palette-open').getAttribute('aria-expanded'),'false');
       await page.close();
     }
     await db.prepare('DELETE FROM bookmarks WHERE group_name<>?').bind(groups[0]).run();

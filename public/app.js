@@ -330,9 +330,10 @@ function renderFilters(scope,choices,names,groupMap,tagMap){
   };
   paletteOpen.disabled=!state.loaded||!!state.error||orderMode;
   const trail=[choices.find(([key])=>key===state.view)?.[1]||choices[0][1],state.group,state.tag?`# ${tagMap.get(state.tag)||state.tag}`:null,state.query?`搜索：${state.query}`:null].filter(Boolean);
-  const summary=$('#catalog-summary');summary.hidden=!state.loaded||!!state.error||orderMode;
+  const filtered=state.view!=='all'||state.group!==null||state.tag!==null||!!state.query;
+  $('#catalog-summary').hidden=!state.loaded||!!state.error||orderMode||!filtered;
   $('#catalog-path').replaceChildren(...trail.map(name=>el('span','catalog-path-item',name)));
-  $('#catalog-clear').hidden=trail.length===1&&state.view==='all';
+  $('#catalog-clear').hidden=!filtered;
   if(filterDialog.open)paintPalette();
 }
 function render(){

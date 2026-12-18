@@ -3686,9 +3686,10 @@ function renderFilters(scope,choices,names,groupMap,tagMap){
   };
   paletteOpen.disabled=!state.loaded||!!state.error||orderMode;
   const trail=[choices.find(([key])=>key===state.view)?.[1]||choices[0][1],state.group,state.tag?\`# \${tagMap.get(state.tag)||state.tag}\`:null,state.query?\`\u641C\u7D22\uFF1A\${state.query}\`:null].filter(Boolean);
-  const summary=$('#catalog-summary');summary.hidden=!state.loaded||!!state.error||orderMode;
+  const filtered=state.view!=='all'||state.group!==null||state.tag!==null||!!state.query;
+  $('#catalog-summary').hidden=!state.loaded||!!state.error||orderMode||!filtered;
   $('#catalog-path').replaceChildren(...trail.map(name=>el('span','catalog-path-item',name)));
-  $('#catalog-clear').hidden=trail.length===1&&state.view==='all';
+  $('#catalog-clear').hidden=!filtered;
   if(filterDialog.open)paintPalette();
 }
 function render(){
@@ -4257,7 +4258,7 @@ async function start(){
   await load();performance.mark('waymark-catalog-ready');promptShare();
 }
 start();
-`, "text/javascript; charset=utf-8", '"0d73ef0a8637225ec9e746e8830f6853592ab49ed6b68fc16d4bac08f9ed0cae"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"4be256a06a4812dffc46902f979a1e9b2683c99b561f23d21c24457fe9de929d"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
