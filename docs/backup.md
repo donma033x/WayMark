@@ -1,10 +1,10 @@
 # 路标的异地加密备份
 
-自动备份默认不启用。配置后，Worker 每天 02:17 UTC（北京时间 10:17）检查一次，写入你指定的 GitHub **私有**仓库 `backups/YYYY-MM-DD.json`。同日已有备份不覆盖。Worker 会先核对仓库完整名称和私有状态，只把密文送到 GitHub。保存数据包括书签（含私密、备注、备用网址和顺序）、分组授权、稍后读和 D1 中保存的页面设置。登录会话、尝试限流、临时 OIDC 数据和可重建的图标/巡检缓存不会进入备份。未存放在 D1 的 Worker 环境变量和密钥需另行保存。
+自动备份默认不启用。配置后，Worker 每天 02:17 UTC（北京时间 10:17）检查一次，把最新加密备份写入你指定的 GitHub **secret Gist** 中的 `waymark-latest.json`。同日已有备份不覆盖；可从 Gist 的版本历史找早期密文。Secret Gist 不是私有仓库，知道网址的人都能读取，因此 Worker 先核对 Gist 所有者和非公开状态，再只将密文与日期送到 GitHub。保存数据包括书签（含私密、备注、备用网址和顺序）、分组授权、稍后读和 D1 中保存的页面设置。登录会话、尝试限流、临时 OIDC 数据和可重建的图标/巡检缓存不会进入备份。未存放在 D1 的 Worker 环境变量和密钥需另行保存。
 
 ## 首次配置
 
-1. 在自己的 GitHub 帐号下创建并初始化一个私有仓库（例如 `waymark-backup`，可勾选添加 README）。创建细粒度令牌，仓库范围仅选这个仓库，权限只需 **Contents: Read and write**（以及 GitHub 默认的 Metadata: Read）。不要使用能写入多个项目的令牌。
+1. 在自己的 GitHub 帐号下创建一个 Secret Gist，先放一份不含私密内容的占位文件。GitHub 令牌需要用户级 **Gists: Read and write** 权限；建议备份专用。
 2. 在自己可信的电脑生成密钥。私钥只保存在自己能找回的两处安全位置，不要上传到 GitHub 或 Cloudflare。以下命令对私钥文件使用私有权限：
 
    ```sh
@@ -13,15 +13,15 @@
    openssl pkey -in waymark-backup-key.pem -pubout -outform DER | openssl base64 -A
    ```
 
-3. 在 WayMark Worker 的变量和密钥中设置 `WAYMARK_BACKUP_REPO`（`账号/仓库名`）、`WAYMARK_BACKUP_PUBLIC_KEY`（上面输出的公钥）和 **Secret** `WAYMARK_BACKUP_TOKEN`（仓库专用令牌）。三项缺一不会产生备份。备份复用 `17 * * * *` UTC 的巡检触发器，只在每天 02:17 执行；单文件部署只需确保该触发器已经添加。
-4. 到下一个定时点后确认私有仓库中实际出现加密文件。要提前验证，先做一次独立测试恢复，不将任何测试内容写进待保护的数据库。
+3. 在 WayMark Worker 的变量和密钥中设置 `WAYMARK_BACKUP_GIST_ID`（Gist ID）、`WAYMARK_BACKUP_GIST_OWNER`（GitHub 用户名）、`WAYMARK_BACKUP_PUBLIC_KEY`（上面输出的公钥）和 **Secret** `WAYMARK_BACKUP_TOKEN`（Gist 写入令牌）。这些项目缺一不会产生备份。备份复用 `17 * * * *` UTC 的巡检触发器，只在每天 02:17 执行；单文件部署只需确保该触发器已经添加。
+4. 到下一个定时点后确认Gist 实际出现加密文件。要提前验证，先做一次独立测试恢复，不将任何测试内容写进待保护的数据库。
 
 ## 恢复到新数据库
 
 1. 下载一份加密文件。在可信电脑用 Node 22 或更新版本运行：
 
    ```sh
-   node scripts/restore-backup.mjs 2026-12-18.json waymark-backup-key.pem restored.sqlite
+   node scripts/restore-backup.mjs waymark-latest.json waymark-backup-key.pem restored.sqlite
    ```
 
    只会创建一个不存在的新 SQLite 文件，不覆盖现有文件。恢复脚本会检查完整性并打印行数。私钥、解密后的 SQLite、以及下一步产生的 SQL 都属于私密数据，不要提交到 Git。

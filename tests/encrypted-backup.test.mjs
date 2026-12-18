@@ -9,7 +9,7 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {durableSnapshot,pushScheduledBackup,isBackupTime} from '../src/encrypted-backup.mjs';
 import {decryptBackup,restoreBackup} from '../scripts/restore-backup.mjs';
 
-test('Daily backup checks private repo, writes ciphertext only, skips repeat, and restores into a new database',async()=>{
+test('Daily backup checks an owned secret Gist, writes ciphertext only, skips repeat, and restores into a new database',async()=>{
   const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'waymark',modules:true,scriptPath:'dist/waymark-single-file.js',compatibilityDate:'2026-12-18',d1Databases:{DB:'backup-test'}}]}));
   const tmp=await mkdtemp(join(tmpdir(),'waymark-backup-'));
   const rsa=generateKeyPairSync('rsa',{modulusLength:3072});
@@ -27,25 +27,28 @@ test('Daily backup checks private repo, writes ciphertext only, skips repeat, an
     ]);
     const stamp=Date.parse('2026-12-18T02:17:00Z')/1000;
     assert.equal(isBackupTime(stamp),true);assert.equal(isBackupTime(stamp+3600),false);
-    const env={DB:db,WAYMARK_BACKUP_REPO:'fixture/private-backup',WAYMARK_BACKUP_TOKEN:'fixture-test-value',WAYMARK_BACKUP_PUBLIC_KEY:pub};
+    const gist='0123456789abcdef0123456789abcdef';
+    const env={DB:db,WAYMARK_BACKUP_GIST_ID:gist,WAYMARK_BACKUP_GIST_OWNER:'fixture',WAYMARK_BACKUP_TOKEN:'fixture-test-value',WAYMARK_BACKUP_PUBLIC_KEY:pub};
     assert.deepEqual(await pushScheduledBackup({DB:db},stamp,()=>assert.fail('disabled job made a request')),{status:'disabled'});
-    let stored, publicRepo=true, puts=0, events=[];
+    let stored,metadata,publicGist=true,owner='fixture',patches=0;const events=[];
     const request=(input,o)=>{
       const url=new URL(input);events.push(url.href);
-      assert.equal(url.origin,'https://api.github.com');assert.equal(o.redirect,'manual');
-      if(url.pathname==='/repos/fixture/private-backup')return Response.json({full_name:'fixture/private-backup',private:!publicRepo,visibility:publicRepo?'public':'private'});
-      assert.equal(url.pathname,'/repos/fixture/private-backup/contents/backups/2026-12-18.json');
-      if(o.method==='PUT'){
-        puts++;const data=JSON.parse(o.body);stored=Buffer.from(data.content,'base64').toString();
+      assert.equal(url.href,`https://api.github.com/gists/${gist}`);assert.equal(o.redirect,'manual');
+      if(o.method==='PATCH'){
+        patches++;const data=JSON.parse(o.body);stored=data.files['waymark-latest.json'].content;metadata=data.files['waymark-status.json'].content;
         assert.doesNotMatch(stored,/private backup fixture|fixture-client-secret|ephemeral-session-fixture|fixture-user/);
-        return new Response(null,{status:201});
+        assert.deepEqual(JSON.parse(metadata),{format:'waymark-backup-v1',date:'2026-12-18'});
+        return new Response(null,{status:200});
       }
-      return new Response(null,{status:stored?200:404});
+      const files=stored?{'waymark-latest.json':{},'waymark-status.json':{content:metadata}}:{};
+      return Response.json({id:gist,owner:{login:owner},public:publicGist,files});
     };
-    await assert.rejects(pushScheduledBackup(env,stamp,request),/private GitHub/);assert.equal(puts,0);assert.equal(events.length,1);
-    publicRepo=false;
+    await assert.rejects(pushScheduledBackup(env,stamp,request),/secret Gist/);assert.equal(patches,0);assert.equal(events.length,1);
+    publicGist=false;owner='wrong-account';
+    await assert.rejects(pushScheduledBackup(env,stamp,request),/secret Gist/);assert.equal(patches,0);
+    owner='fixture';
     assert.deepEqual(await pushScheduledBackup(env,stamp,request),{status:'written',date:'2026-12-18'});
-    assert.deepEqual(await pushScheduledBackup(env,stamp,request),{status:'already'});assert.equal(puts,1);
+    assert.deepEqual(await pushScheduledBackup(env,stamp,request),{status:'already'});assert.equal(patches,1);
     const envelope=JSON.parse(stored);assert.deepEqual(Object.keys(envelope),['format','key','iv','ciphertext']);
     const snapshot=decryptBackup(envelope,rsa.privateKey);
     assert.deepEqual(snapshot,await durableSnapshot(db,stamp));

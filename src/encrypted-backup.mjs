@@ -42,26 +42,30 @@ export async function encryptBackup(snapshot,spki){
     return {format:FORMAT,key:base64(new Uint8Array(wrapped)),iv:base64(iv),ciphertext:base64(new Uint8Array(ciphertext))};
   }finally{material.fill(0);}
 }
+const encryptedFile='waymark-latest.json', metadataFile='waymark-status.json';
 export async function pushScheduledBackup(env,stamp,request=fetch){
-  const repo=env.WAYMARK_BACKUP_REPO,token=env.WAYMARK_BACKUP_TOKEN,spki=env.WAYMARK_BACKUP_PUBLIC_KEY;
-  if(!repo&&!token&&!spki)return {status:'disabled'};
-  if(typeof repo!=='string'||!/^[-a-z\d]{1,39}\/[-a-z\d_.]{1,100}$/i.test(repo)||repo.split('/')[1].startsWith('.')||!token||!spki)throw Error('WayMark backup configuration incomplete');
-  const api=new URL(`https://api.github.com/repos/${repo}/`);
+  const gist=env.WAYMARK_BACKUP_GIST_ID,owner=env.WAYMARK_BACKUP_GIST_OWNER,token=env.WAYMARK_BACKUP_TOKEN,spki=env.WAYMARK_BACKUP_PUBLIC_KEY;
+  if(!gist&&!owner&&!token&&!spki)return {status:'disabled'};
+  if(typeof gist!=='string'||!/^([a-f0-9]{20,40})$/i.test(gist)||typeof owner!=='string'||!/^[-a-z\d]{1,39}$/i.test(owner)||!token||!spki)throw Error('WayMark backup configuration incomplete');
+  const api=new URL(`https://api.github.com/gists/${gist}`);
   const headers={accept:'application/vnd.github+json',authorization:`Bearer ${token}`,'user-agent':'WayMark encrypted backup','x-github-api-version':'2022-11-28'};
-  const get=path=>request(new URL(path,api),{headers,redirect:'manual',signal:AbortSignal.timeout(4500)});
-  const r=await get(api.pathname.slice(0,-1));
-  if(!r.ok){await r.body?.cancel();throw Error('Cannot verify the configured GitHub backup repository');}
+  const r=await request(api,{headers,redirect:'manual',signal:AbortSignal.timeout(5000)});
+  if(!r.ok){await r.body?.cancel();throw Error('Cannot verify the configured GitHub Gist');}
   const info=await r.json();
-  if(info.full_name?.toLowerCase()!==repo.toLowerCase()||info.private!==true||info.visibility!=='private'||info.archived||info.disabled)throw Error('WayMark backups require the configured private GitHub repository');
-  const date=new Date(stamp*1000).toISOString().slice(0,10), path=`contents/backups/${date}.json`;
-  const previous=await get(path);
-  if(previous.ok){await previous.body?.cancel();return {status:'already'};}
-  await previous.body?.cancel();
-  if(previous.status!==404)throw Error('Cannot check for today’s encrypted WayMark backup');
+  if(info.id!==gist||info.owner?.login?.toLowerCase()!==owner.toLowerCase()||info.public!==false)throw Error('WayMark backups require the configured owner’s secret Gist');
+  const date=new Date(stamp*1000).toISOString().slice(0,10);
+  if(info.files?.[encryptedFile]&&info.files?.[metadataFile]?.content){
+    try{if(JSON.parse(info.files[metadataFile].content).date===date)return {status:'already'};}catch{}
+  }
   const encrypted=await encryptBackup(await durableSnapshot(env.DB,stamp),spki);
-  const body=JSON.stringify({message:`WayMark encrypted snapshot ${date}`,content:base64(new TextEncoder().encode(JSON.stringify(encrypted)+'\n'))});
-  const write=await request(new URL(path,api),{method:'PUT',headers:{...headers,'content-type':'application/json'},redirect:'manual',signal:AbortSignal.timeout(9000),body});
+  // The Gist retains version history. Keep just the latest ciphertext in the
+  // file list and only routine, non-sensitive date metadata outside encryption.
+  const body=JSON.stringify({files:{
+    [encryptedFile]:{content:JSON.stringify(encrypted)+'\n'},
+    [metadataFile]:{content:JSON.stringify({format:FORMAT,date})+'\n'}
+  }});
+  const write=await request(api,{method:'PATCH',headers:{...headers,'content-type':'application/json'},redirect:'manual',signal:AbortSignal.timeout(9000),body});
   await write.body?.cancel();
-  if(write.status!==201)throw Error('GitHub did not accept the encrypted WayMark backup');
+  if(write.status!==200)throw Error('GitHub did not accept the encrypted WayMark Gist backup');
   return {status:'written',date};
 }
