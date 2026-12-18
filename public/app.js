@@ -292,11 +292,12 @@ function paintPalette(){
     paletteTabs[key].hidden=key==='tag'&&!!filterData.tag?.disabled;
   }
   const sections=[];
-  if(query&&(!paletteKind||paletteKind==='book')){
+  if(paletteKind==='book'||(query&&!paletteKind)){
     const terms=query.split(/\s+/u).filter(Boolean);
-    const matched=state.items.filter(item=>(state.view==='all'||item.visibility===state.view)&&(!state.group||item.group===state.group)&&(!state.tag||item.tags.some(t=>fold(t)===state.tag))&&terms.every(t=>fold([item.title,item.url,item.description,item.group,...item.tags].join(' ')).includes(t))).sort((a,b)=>rank(b,terms)-rank(a,terms));
+    const matched=state.items.filter(item=>(state.view==='all'||item.visibility===state.view)&&(!state.group||item.group===state.group)&&(!state.tag||item.tags.some(t=>fold(t)===state.tag))&&terms.every(t=>fold([item.title,item.url,item.description,item.group,...item.tags].join(' ')).includes(t)));
+    if(query)matched.sort((a,b)=>rank(b,terms)-rank(a,terms));
     if(matched.length){
-      const section=el('section','palette-results'), title=el('h3','palette-results-title','书签');
+      const section=el('section','palette-results'), title=el('h3','palette-results-title',query?'书签结果':'点选打开书签');
       const all=el('button','palette-more',`在目录中查看 ${matched.length} 项 ↗`);all.type='button';all.addEventListener('click',()=>{state.query=filterQuery.value.trim();showCatalogResults();});title.append(all);section.append(title);
       for(const item of matched.slice(0,paletteKind==='book'?20:4)){
         const link=el('a','filter-option palette-book');link.href=chosenAddress(item);link.target='_blank';link.rel='noopener noreferrer';link.addEventListener('click',closePalette);
@@ -304,9 +305,9 @@ function paintPalette(){
         const copy=el('span','palette-book-copy');copy.append(el('strong','',item.title),el('small','',`${new URL(item.url).hostname} · ${item.description||item.group}`));
         link.append(badge,copy);section.append(link);
       }sections.push(section);
+    }else if(paletteKind==='book'&&!query){
+      const empty=el('p','filter-empty','当前范围或筛选下没有书签。');empty.setAttribute('role','status');sections.push(empty);
     }
-  }else if(paletteKind==='book'){
-    const prompt=el('p','filter-empty','输入名称、网址或简介即可搜索书签。');sections.push(prompt);
   }
   for(const kind of paletteKind?(paletteKind==='book'?[]:[paletteKind]):Object.keys(filterKinds)){
     if(filterData[kind]?.disabled)continue;
