@@ -28,7 +28,23 @@
 
 ### 可选：单点登录
 
-已经有 Casdoor 或其他 OIDC 登录服务，可以让路标用现有账号登录。没有就继续用上面的密码，不必额外搭一套。需要时看[单点登录设置](docs/oidc.md)，里面有回调地址的写法。默认显示「SSO 登录」，可以改文案。想只用 SSO，可以关闭密码入口；先确认当前配置已成功登录过，备用密码才会停用。
+已经有 Casdoor 或其他 OIDC 登录服务，可以让路标用现有账号登录。没有就继续用上面的密码，不必额外搭一套。需要时看[单点登录设置](docs/oidc.md)，里面有回调地址和登录按钮文案的设置方法。
+
+在 Worker 的 **Settings → Variables and Secrets** 添加文本变量 `PASSWORD_LOGIN_MODE`，保存并部署：
+
+| 值 | 密码登录 |
+| --- | --- |
+| `visible`（默认） | 点「登录」即可看到密码表单。 |
+| `emergency` | 平时只显示 SSO。在站点首页加 `?login=password`，再点「登录」才会出现密码表单。 |
+| `off` | 完全关闭密码登录，即使加上紧急参数也不能用。 |
+
+`emergency` 和 `off` 只有在 SSO 配置完整、且管理员用当前配置在这个站点地址（协议、域名、端口）成功通过 SSO 登录至少一次后才生效。在此之前，已设置的密码入口照常可用。
+
+可用 `PASSWORD_LOGIN_QUERY_PARAM` 自定义紧急入口的参数名。例如设为 `backup`，就用 `?backup=password`。这里的 `password` 是固定文字，不是你的密码；它只负责显示表单，不是安全措施。旧配置 `PASSWORD_LOGIN_DISABLED=true` 仍等同于 `off`，但显式设置的有效 `PASSWORD_LOGIN_MODE` 优先。若 SSO 出了问题，设为 `visible` 再部署即可恢复密码入口（请保留 `ADMIN_VERIFIER`）。
+
+**可选：用网址里的密码直接登录。** 默认关闭。只有在确实需要时，才把 `PASSWORD_URL_LOGIN_ENABLED` 设为 `true` 并重新部署。以 HTTPS 打开 `https://你的站点/?key=你的管理密码`，其中密码要做 URL 编码；可用 `PASSWORD_URL_LOGIN_QUERY_PARAM` 把 `key` 改成其他名字。此选项可搭配 `visible` 或 `emergency`，`off` 生效后仍会拒绝密码登录。
+
+至少 24 位、独立随机生成的密码足以抵抗猜测，但保护不了已泄露的密码。路标会在提交登录前从地址栏和当前历史条目移除密码，对这个页面禁用缓存，不发送 Referer，并用与表单相同的密码校验和限速。不过第一次访问的 URL 仍可能进入浏览器历史或同步、服务器或代理日志。不要把带密码的网址存成书签或发给别人；平时用密码管理器填表更安全。
 
 ## 给想改代码的人
 

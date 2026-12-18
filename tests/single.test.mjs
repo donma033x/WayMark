@@ -24,7 +24,7 @@ before(async()=>{
   const versions=spawnSync(executable,['d1','migrations','list','DB','--local','--persist-to',temp,'--config',path],{env,encoding:'utf8'});
   assert.equal(versions.status,0);assert.match(versions.stdout,/No migrations to apply/);
   const socket=createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));base=`http://127.0.0.1:${port}`;
-  let logs='';proc=spawn(executable,['dev','--local','--ip','127.0.0.1','--port',String(port),'--inspector-port','0','--persist-to',temp,'--config',path,'--var',`ADMIN_VERIFIER:${verifier}`],{env,detached:true});
+  let logs='';proc=spawn(executable,['dev','--local','--ip','127.0.0.1','--port',String(port),'--inspector-port','0','--persist-to',temp,'--config',path,'--var',`ADMIN_VERIFIER:${verifier}`,'--var','PASSWORD_URL_LOGIN_ENABLED:true'],{env,detached:true});
   for(const stream of [proc.stdout,proc.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-4096);});
   for(let i=0;i<120;i++){try{if((await fetch(base+'/api/bookmarks')).ok){browser=await chromium.launch();return;}}catch{}await new Promise(r=>setTimeout(r,100));}
   throw new Error(logs);
@@ -60,4 +60,15 @@ test('When no rate-limit binding is configured, D1 still throttles repeated logi
     assert.equal(r.status,401);
   }
   assert.fail('D1 fallback rate limiter did not block repeated login attempts');
+});
+
+test('Standalone Worker scrubs the default URL password and opens an admin session',{skip:!!external},async()=>{
+  const page=await browser.newPage();
+  try{
+    const response=await page.goto(base+'/?'+new URLSearchParams({key:fixture}));
+    assert.equal(response.headers()['cache-control'],'private, no-store');
+    assert.equal(response.headers()['referrer-policy'],'no-referrer');
+    await page.getByRole('button',{name:'添加书签'}).waitFor();
+    assert.equal(page.url(),base+'/');
+  }finally{await page.close();}
 });

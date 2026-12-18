@@ -1131,18 +1131,23 @@ function equals(left, right) {
   for (let i = 0; i < left.length; i++) diff |= left[i] ^ (right[i] ?? 0);
   return diff === 0;
 }
-var epoch2 = () => Math.floor(Date.now() / 1e3), cookie = (secret, age) => `${SESSION}=${secret}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`, oidcConfigDigest = async (config) => asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}`));
+var epoch2 = () => Math.floor(Date.now() / 1e3), cookie = (secret, age) => `${SESSION}=${secret}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`, oidcConfigDigest = async (config) => asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}`)), queryParam = (value, fallback) => typeof value == "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : fallback, passwordFormParam = (env) => queryParam(env.PASSWORD_LOGIN_QUERY_PARAM, "login");
+function passwordURLParam(env) {
+  let form = passwordFormParam(env), fallback = form === "key" ? "password" : "key", param = queryParam(env.PASSWORD_URL_LOGIN_QUERY_PARAM, fallback);
+  return param === form || param === "sso" ? fallback : param;
+}
 function loginLabel(env) {
   let v = typeof env.OIDC_LABEL == "string" ? env.OIDC_LABEL.trim() : "";
   return v && v.length <= 48 && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v) ? v : "SSO \u767B\u5F55";
 }
 async function loginOptions(env, url) {
-  let sso = oidcSettings(env, url.origin), configured = adminVerifier.test(env.ADMIN_VERIFIER ?? ""), password = configured;
-  if (configured && env.PASSWORD_LOGIN_DISABLED === "true" && sso) {
+  let sso = oidcSettings(env, url.origin), configured = adminVerifier.test(env.ADMIN_VERIFIER ?? ""), requested = env.PASSWORD_LOGIN_MODE, mode = ["visible", "emergency", "off"].includes(requested) ? requested : env.PASSWORD_LOGIN_DISABLED === "true" ? "off" : "visible", effective = "visible";
+  if (configured && mode !== "visible" && sso) {
     let digest2 = await oidcConfigDigest(sso);
-    password = !await env.DB.prepare("SELECT 1 FROM oidc_verified_origins WHERE configuration_digest=?").bind(digest2).first();
+    await env.DB.prepare("SELECT 1 FROM oidc_verified_origins WHERE configuration_digest=?").bind(digest2).first() && (effective = mode);
   }
-  return { sso, password, label: loginLabel(env) };
+  let passwordSession = configured && effective !== "off", password = passwordSession && (effective === "visible" || url.searchParams.get(passwordFormParam(env)) === "password"), passwordURL = passwordSession && env.PASSWORD_URL_LOGIN_ENABLED === "true";
+  return { sso, password, passwordSession, passwordURL, label: loginLabel(env) };
 }
 async function sessionDigest(request, env, options = null, optionsForRevocation = !1) {
   let match = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)__Host-waymark=(s\.)?([a-f\d]{64})(?:;|$)/);
@@ -1152,7 +1157,7 @@ async function sessionDigest(request, env, options = null, optionsForRevocation 
     let config = options ? options.sso : oidcSettings(env, url.origin);
     return config ? asHex(await sha(`oidc:${oidcIdentityKey(config)}:${url.host}:${match[2]}`)) : null;
   }
-  return !adminVerifier.test(env.ADMIN_VERIFIER ?? "") || !optionsForRevocation && !(options ?? await loginOptions(env, url)).password ? null : asHex(await sha(`${env.ADMIN_VERIFIER}:${url.host}:${match[2]}`));
+  return !adminVerifier.test(env.ADMIN_VERIFIER ?? "") || !optionsForRevocation && !(options ?? await loginOptions(env, url)).passwordSession ? null : asHex(await sha(`${env.ADMIN_VERIFIER}:${url.host}:${match[2]}`));
 }
 async function createSession(env, url, config = null) {
   let token = randomHex(32), stamp = epoch2(), digest2 = asHex(await sha(config ? `oidc:${oidcIdentityKey(config)}:${url.host}:${token}` : `${env.ADMIN_VERIFIER}:${url.host}:${token}`)), statements = [env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(stamp), env.DB.prepare("INSERT INTO sessions (digest,expires_at) VALUES (?,?)").bind(digest2, stamp + MAX_AGE)];
@@ -1273,9 +1278,9 @@ async function api(request, env, url) {
   let { method } = request, path = url.pathname;
   if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path === "/api/login" && method === "POST") {
     let options = await loginOptions(env, url);
-    if (options.password || fail(options.sso ? 403 : 503, options.sso ? "\u672C\u7AD9\u53EA\u652F\u6301 SSO \u767B\u5F55\u3002" : "\u767B\u5F55\u8FD8\u672A\u914D\u7F6E\u3002"), !await allowLoginAttempt(request, env, "password")) return json({ error: "\u5C1D\u8BD5\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002" }, 429, { "Retry-After": "60" });
-    let { password } = await readJSON(request);
-    (typeof password != "string" || password.length > 300) && fail(401, "\u5BC6\u7801\u4E0D\u6B63\u786E\u3002");
+    if (!options.password && !options.passwordURL && fail(options.sso ? 403 : 503, options.sso ? "\u5F53\u524D\u6CA1\u6709\u542F\u7528\u8FD9\u4E2A\u5BC6\u7801\u767B\u5F55\u5165\u53E3\u3002" : "\u767B\u5F55\u8FD8\u672A\u914D\u7F6E\u3002"), !await allowLoginAttempt(request, env, "password")) return json({ error: "\u5C1D\u8BD5\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002" }, 429, { "Retry-After": "60" });
+    let { password, fromURL } = await readJSON(request);
+    (fromURL === !0 ? options.passwordURL : options.password) || fail(403, "\u5F53\u524D\u6CA1\u6709\u542F\u7528\u8FD9\u4E2A\u5BC6\u7801\u767B\u5F55\u5165\u53E3\u3002"), (typeof password != "string" || password.length > 300) && fail(401, "\u5BC6\u7801\u4E0D\u6B63\u786E\u3002");
     let [salt, hex2] = env.ADMIN_VERIFIER.split("."), target = Uint8Array.from(hex2.match(/../g), (b) => Number.parseInt(b, 16));
     return equals(await sha(`${salt}:${password}`), target) || fail(401, "\u5BC6\u7801\u4E0D\u6B63\u786E\u3002"), json({ authenticated: !0 }, 200, { "Set-Cookie": await createSession(env, url) });
   }
@@ -1322,9 +1327,19 @@ var worker_default = {
       let url = new URL(request.url);
       if (["/auth/oidc/start", "/auth/oidc/callback"].includes(url.pathname)) return await handleOIDC(request, env, { security, createSession: (config) => createSession(env, url, config) });
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return await api(request, env, url);
+      let param = passwordURLParam(env), credentialLanding = request.method === "GET" && url.pathname === "/" && url.searchParams.has(param);
+      if (credentialLanding) {
+        url.searchParams.delete(param);
+        let headers2 = new Headers(request.headers);
+        headers2.delete("If-None-Match"), headers2.delete("If-Modified-Since"), request = new Request(url, { headers: headers2 });
+      }
       let asset = await env.ASSETS.fetch(request), headers = new Headers(asset.headers);
       for (let [key, value] of Object.entries(security)) headers.set(key, value);
-      return new Response(asset.body, { status: asset.status, headers });
+      credentialLanding && headers.set("Cache-Control", "private, no-store");
+      let response = new Response(asset.body, { status: asset.status, headers });
+      return credentialLanding && asset.ok ? new HTMLRewriter().on("html", { element(el) {
+        el.setAttribute("data-password-url-param", param);
+      } }).transform(response) : response;
     } catch (err) {
       return err instanceof Problem ? json({ error: err.message }, err.status) : json({ error: "\u670D\u52A1\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" }, 503);
     }
@@ -1332,7 +1347,17 @@ var worker_default = {
 };
 
 // waymark-assets:waymark:embedded-assets
-var waymark_embedded_assets_default = { "/app.js": [`const $ = s => document.querySelector(s);
+var waymark_embedded_assets_default = { "/app.js": [`const landing=new URL(location.href);
+const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
+let urlPassword;
+if(passwordURLParam){
+  const values=landing.searchParams.getAll(passwordURLParam);
+  if(values.length===1&&values[0])urlPassword=values[0];
+  landing.searchParams.delete(passwordURLParam);
+  delete document.documentElement.dataset.passwordUrlParam;
+  history.replaceState(null,'',landing.pathname+landing.search+landing.hash);
+}
+const $ = s => document.querySelector(s);
 const list = $('#results'), views = $('#views'), groups = $('#groups'), tags = $('#tags'), search = $('#search');
 const loadingTemplate=$('#loading-skeleton');
 const mediaReduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -1409,7 +1434,7 @@ function clearPrivate(){
 async function load(){
   const id=++version;
   try{
-    const data=await api('bookmarks');
+    const data=await api('bookmarks'+location.search);
     if(id!==version)return;
     if(state.auth&&!data.authenticated) clearPrivate();
     state.items=data.bookmarks;state.auth=data.authenticated;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO \u767B\u5F55';state.passwordEnabled=data.passwordEnabled===true;
@@ -1570,7 +1595,7 @@ loginToggle.addEventListener('click',async()=>{
 });
 loginForm.addEventListener('submit',async e=>{
   e.preventDefault();if(!state.passwordEnabled)return;const submit=loginForm.querySelector('[type=submit]');submit.disabled=true;error(loginForm);
-  try{await api('login',{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('\u5DF2\u767B\u5F55\u3002');}
+  try{await api('login'+location.search,{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('\u5DF2\u767B\u5F55\u3002');}
   catch(e){error(loginForm,e.message);loginForm.elements.password.select();}finally{submit.disabled=false;}
 });
 function visibilityHint(){const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'\u6240\u6709\u8BBF\u5BA2\u90FD\u80FD\u770B\u5230\u8FD9\u6761\u4E66\u7B7E\u3002':'\u53EA\u6709\u767B\u5F55\u540E\u624D\u80FD\u770B\u5230\u8FD9\u6761\u4E66\u7B7E\u3002';}
@@ -1686,10 +1711,20 @@ confirmImport.addEventListener('click',async()=>{
 if(broadcast)broadcast.onmessage=()=>{clearPrivate();load();};
 window.addEventListener('pagehide',()=>{if(state.auth)clearPrivate();});
 window.addEventListener('pageshow',e=>{if(e.persisted)load();});
-const landing=new URL(location.href);
-if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('\u5355\u70B9\u767B\u5F55\u672A\u5B8C\u6210\u3002\u8BF7\u786E\u8BA4\u4F7F\u7528\u8DEF\u6807\u7BA1\u7406\u5458\u7684\u8D26\u53F7\uFF0C\u518D\u91CD\u8BD5\u3002');}
-load();
-`, "text/javascript; charset=utf-8", '"81417df1e9d4b216d8fca7ec2476652844c8928dec5d8c45dfbb945323b100cf"'], "/github-mark.svg": ['<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>', "image/svg+xml; charset=utf-8", '"7421820090b50ac79d7c2bf7c951a433d7098a8a9c474809207bdd45f62d9d46"'], "/icon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#294f3d"/><path fill="#ddec9e" d="m20 6 3.65 10.35L34 20l-10.35 3.65L20 34l-3.65-10.35L6 20l10.35-3.65z"/><circle cx="20" cy="20" r="2" fill="#294f3d"/></svg>
+async function start(){
+  if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('\u5355\u70B9\u767B\u5F55\u672A\u5B8C\u6210\u3002\u8BF7\u786E\u8BA4\u4F7F\u7528\u8DEF\u6807\u7BA1\u7406\u5458\u7684\u8D26\u53F7\uFF0C\u518D\u91CD\u8BD5\u3002');}
+  if(urlPassword!==undefined){
+    try{
+      const login=api('login',{method:'POST',body:{password:urlPassword,fromURL:true}});
+      urlPassword=undefined;
+      await login;
+      broadcast?.postMessage('changed');say('\u5DF2\u767B\u5F55\u3002');
+    }catch(e){say(e.message);}
+  }
+  await load();
+}
+start();
+`, "text/javascript; charset=utf-8", '"7d1e5cb69203793c3ca36191e5b1addd7b6b891064ff96fef4fa7b2fa1f24ac7"'], "/github-mark.svg": ['<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>', "image/svg+xml; charset=utf-8", '"7421820090b50ac79d7c2bf7c951a433d7098a8a9c474809207bdd45f62d9d46"'], "/icon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#294f3d"/><path fill="#ddec9e" d="m20 6 3.65 10.35L34 20l-10.35 3.65L20 34l-3.65-10.35L6 20l10.35-3.65z"/><circle cx="20" cy="20" r="2" fill="#294f3d"/></svg>
 `, "image/svg+xml; charset=utf-8", '"e787a4f2e449d19594abf90c671bb724bf3db137a66fc0317d8066065579bc67"'], "/index.html": [`<!doctype html>
 <html lang="zh-CN" data-theme-pack="forest" data-theme="auto">
 <head>

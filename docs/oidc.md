@@ -35,6 +35,10 @@ https://nav.example.com/auth/oidc/callback
 
 ## 3. 决定是否保留密码
 
-默认保留已经设置的管理密码。想只用 SSO，添加文本变量 `PASSWORD_LOGIN_DISABLED`，值为 `true`，保存并重新部署。只有管理员用当前域名和配置成功完成过一次 SSO 登录，路标才会把已配置的密码入口藏起来并拒绝密码登录。
+在同一个页面添加文本变量 `PASSWORD_LOGIN_MODE`，保存并重新部署：`visible`（默认）保留密码表单；`emergency` 只在首页网址加上 `?login=password` 后提供密码表单和密码登录；`off` 则彻底关闭密码登录，已登录的密码会话也不再可用。紧急入口的参数名可以用 `PASSWORD_LOGIN_QUERY_PARAM` 修改，支持 1 到 64 个英文字母、数字、下划线或连字符，留空或无效时用 `login`，参数值始终是 `password`。这不是安全措施，请继续使用强管理密码。
 
-请保留 `ADMIN_VERIFIER`，如果登录服务之后出了问题，把变量改回 `false` 再部署就能恢复密码入口。更换域名或客户端信息后，要重新验证一次。退出路标只结束路标会话，不会退出其它站点。
+只有 SSO 配置完整，且管理员在当前站点地址（协议、域名、端口）用当前配置成功完成过一次 SSO 登录，`emergency` 和 `off` 才会生效。更换站点地址或 OIDC 客户端配置后，请重新验证。未设置有效的新模式时，旧变量 `PASSWORD_LOGIN_DISABLED=true` 仍等同于 `off`，否则默认 `visible`。
+
+如果还需要用带密码的网址直接登录（默认关闭），设置 `PASSWORD_URL_LOGIN_ENABLED=true`。打开首页并附上 `?key=经过URL编码的管理密码`，路标会移除这个参数，再通过常规密码接口登录。两类密码登录共用校验和限速；`off` 生效后会一并禁用。`PASSWORD_URL_LOGIN_QUERY_PARAM` 可改参数名，格式和表单开关的参数名相同。两者参数名要不同，不要用 `sso` 作为直登参数名；无效或冲突时，直登默认用 `key`（如果表单已经用 `key`，则用 `password`）。只在 HTTPS 上使用，不要把完整网址放入书签、聊天或同步资料。地址栏清理和禁止发送 Referer 不能清除第一次请求留下的浏览器、服务器或代理记录。
+
+请保留 `ADMIN_VERIFIER`。如果 SSO 出了问题，把 `PASSWORD_LOGIN_MODE` 设回 `visible` 再部署即可恢复密码入口，即使还保留旧开关。退出路标只结束路标会话，不会退出其它站点。

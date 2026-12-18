@@ -32,6 +32,14 @@ function equals(left, right) {
 const epoch = () => Math.floor(Date.now()/1000);
 const cookie = (secret, age) => `${SESSION}=${secret}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`;
 const oidcConfigDigest=async config=>asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}`));
+const queryParam=(value,fallback)=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(value)?value:fallback;
+const passwordFormParam=env=>queryParam(env.PASSWORD_LOGIN_QUERY_PARAM,'login');
+function passwordURLParam(env){
+  const form=passwordFormParam(env);
+  const fallback=form==='key'?'password':'key';
+  const param=queryParam(env.PASSWORD_URL_LOGIN_QUERY_PARAM,fallback);
+  return param===form||param==='sso'?fallback:param;
+}
 function loginLabel(env){
   const v=typeof env.OIDC_LABEL==='string'?env.OIDC_LABEL.trim():'';
   return v&&v.length<=48&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v)?v:'SSO 登录';
@@ -39,12 +47,18 @@ function loginLabel(env){
 async function loginOptions(env,url){
   const sso=oidcSettings(env,url.origin);
   const configured=adminVerifier.test(env.ADMIN_VERIFIER??'');
-  let password=configured;
-  if(configured&&env.PASSWORD_LOGIN_DISABLED==='true'&&sso){
+  const requested=env.PASSWORD_LOGIN_MODE;
+  const mode=['visible','emergency','off'].includes(requested)?requested:env.PASSWORD_LOGIN_DISABLED==='true'?'off':'visible';
+  let effective='visible';
+  if(configured&&mode!=='visible'&&sso){
     const digest=await oidcConfigDigest(sso);
-    password=!(await env.DB.prepare('SELECT 1 FROM oidc_verified_origins WHERE configuration_digest=?').bind(digest).first());
+    if(await env.DB.prepare('SELECT 1 FROM oidc_verified_origins WHERE configuration_digest=?').bind(digest).first())effective=mode;
   }
-  return {sso,password,label:loginLabel(env)};
+  // The emergency URL controls new form sign-ins, not existing sessions.
+  const passwordSession=configured&&effective!=='off';
+  const password=passwordSession&&(effective==='visible'||url.searchParams.get(passwordFormParam(env))==='password');
+  const passwordURL=passwordSession&&env.PASSWORD_URL_LOGIN_ENABLED==='true';
+  return {sso,password,passwordSession,passwordURL,label:loginLabel(env)};
 }
 async function sessionDigest(request, env, options=null, optionsForRevocation=false) {
   const match = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)__Host-waymark=(s\.)?([a-f\d]{64})(?:;|$)/);
@@ -54,7 +68,7 @@ async function sessionDigest(request, env, options=null, optionsForRevocation=fa
     const config=options?options.sso:oidcSettings(env,url.origin);
     return config?asHex(await sha(`oidc:${oidcIdentityKey(config)}:${url.host}:${match[2]}`)):null;
   }
-  if(!adminVerifier.test(env.ADMIN_VERIFIER ?? '')||(!optionsForRevocation&&!(options??await loginOptions(env,url)).password))return null;
+  if(!adminVerifier.test(env.ADMIN_VERIFIER ?? '')||(!optionsForRevocation&&!(options??await loginOptions(env,url)).passwordSession))return null;
   return asHex(await sha(`${env.ADMIN_VERIFIER}:${url.host}:${match[2]}`));
 }
 async function createSession(env,url,config=null){
@@ -196,9 +210,10 @@ async function api(request, env, url) {
   if (method !== 'GET' && method !== 'HEAD' && request.headers.get('Origin') !== url.origin) fail(403, '请求来源无效。');
   if (path === '/api/login' && method === 'POST') {
     const options=await loginOptions(env,url);
-    if(!options.password)fail(options.sso?403:503,options.sso?'本站只支持 SSO 登录。':'登录还未配置。');
+    if(!options.password&&!options.passwordURL)fail(options.sso?403:503,options.sso?'当前没有启用这个密码登录入口。':'登录还未配置。');
     if (!await allowLoginAttempt(request,env,'password')) return json({error:'尝试次数过多，请稍后再试。'},429,{'Retry-After':'60'});
-    const {password} = await readJSON(request);
+    const {password,fromURL}=await readJSON(request);
+    if(!(fromURL===true?options.passwordURL:options.password))fail(403,'当前没有启用这个密码登录入口。');
     if (typeof password !== 'string' || password.length > 300) fail(401, '密码不正确。');
     const [salt,hex] = env.ADMIN_VERIFIER.split('.');
     const target = Uint8Array.from(hex.match(/../g), b => Number.parseInt(b,16));
@@ -260,10 +275,25 @@ export default {
       const url = new URL(request.url);
       if(['/auth/oidc/start','/auth/oidc/callback'].includes(url.pathname))return await handleOIDC(request,env,{security,createSession:config=>createSession(env,url,config)});
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return await api(request,env,url);
+      const param=passwordURLParam(env);
+      const credentialLanding=request.method==='GET'&&url.pathname==='/'&&url.searchParams.has(param);
+      if(credentialLanding){
+        // Pass only a clean URL to asset handling. The browser sends the password via the regular login POST.
+        url.searchParams.delete(param);
+        const headers=new Headers(request.headers);
+        headers.delete('If-None-Match');
+        headers.delete('If-Modified-Since');
+        request=new Request(url,{headers});
+      }
       const asset = await env.ASSETS.fetch(request);
       const headers = new Headers(asset.headers);
       for (const [key,value] of Object.entries(security)) headers.set(key,value);
-      return new Response(asset.body,{status:asset.status,headers});
+      if(credentialLanding)headers.set('Cache-Control','private, no-store');
+      const response=new Response(asset.body,{status:asset.status,headers});
+      if(credentialLanding&&asset.ok){
+        return new HTMLRewriter().on('html',{element(el){el.setAttribute('data-password-url-param',param);}}).transform(response);
+      }
+      return response;
     } catch (err) {
       if (err instanceof Problem) return json({error:err.message},err.status);
       return json({error:'服务暂时不可用，请稍后重试。'},503);

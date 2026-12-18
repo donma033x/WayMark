@@ -1,3 +1,13 @@
+const landing=new URL(location.href);
+const passwordURLParam=document.documentElement.dataset.passwordUrlParam;
+let urlPassword;
+if(passwordURLParam){
+  const values=landing.searchParams.getAll(passwordURLParam);
+  if(values.length===1&&values[0])urlPassword=values[0];
+  landing.searchParams.delete(passwordURLParam);
+  delete document.documentElement.dataset.passwordUrlParam;
+  history.replaceState(null,'',landing.pathname+landing.search+landing.hash);
+}
 const $ = s => document.querySelector(s);
 const list = $('#results'), views = $('#views'), groups = $('#groups'), tags = $('#tags'), search = $('#search');
 const loadingTemplate=$('#loading-skeleton');
@@ -75,7 +85,7 @@ function clearPrivate(){
 async function load(){
   const id=++version;
   try{
-    const data=await api('bookmarks');
+    const data=await api('bookmarks'+location.search);
     if(id!==version)return;
     if(state.auth&&!data.authenticated) clearPrivate();
     state.items=data.bookmarks;state.auth=data.authenticated;state.error='';state.sso=data.ssoAvailable===true;state.ssoLabel=data.ssoLabel||'SSO 登录';state.passwordEnabled=data.passwordEnabled===true;
@@ -236,7 +246,7 @@ loginToggle.addEventListener('click',async()=>{
 });
 loginForm.addEventListener('submit',async e=>{
   e.preventDefault();if(!state.passwordEnabled)return;const submit=loginForm.querySelector('[type=submit]');submit.disabled=true;error(loginForm);
-  try{await api('login',{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('已登录。');}
+  try{await api('login'+location.search,{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('已登录。');}
   catch(e){error(loginForm,e.message);loginForm.elements.password.select();}finally{submit.disabled=false;}
 });
 function visibilityHint(){const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'所有访客都能看到这条书签。':'只有登录后才能看到这条书签。';}
@@ -352,6 +362,16 @@ confirmImport.addEventListener('click',async()=>{
 if(broadcast)broadcast.onmessage=()=>{clearPrivate();load();};
 window.addEventListener('pagehide',()=>{if(state.auth)clearPrivate();});
 window.addEventListener('pageshow',e=>{if(e.persisted)load();});
-const landing=new URL(location.href);
-if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('单点登录未完成。请确认使用路标管理员的账号，再重试。');}
-load();
+async function start(){
+  if(landing.searchParams.get('sso')==='unavailable'){landing.searchParams.delete('sso');history.replaceState(null,'',landing.pathname+landing.search+landing.hash);say('单点登录未完成。请确认使用路标管理员的账号，再重试。');}
+  if(urlPassword!==undefined){
+    try{
+      const login=api('login',{method:'POST',body:{password:urlPassword,fromURL:true}});
+      urlPassword=undefined;
+      await login;
+      broadcast?.postMessage('changed');say('已登录。');
+    }catch(e){say(e.message);}
+  }
+  await load();
+}
+start();
