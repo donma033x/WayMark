@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="路标，一处简洁的书签导航。按分组、标签或搜索找到常用网站。">
+<title>路标 · 书签导航</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="topbar"><div class="topinner">
+  <a class="brand" href="/" aria-label="路标首页"><img width="34" height="34" src="/icon.svg" alt=""><span>路标<small>WAYMARK</small></span></a>
+  <div class="topactions">
+    <button id="theme" class="iconbutton" type="button" aria-label="切换深浅主题" title="切换深浅主题"></button>
+    <button id="login-toggle" class="button quiet" type="button">登录</button>
+    <button id="tools-toggle" class="button quiet" type="button" hidden>管理</button>
+    <button id="add-top" class="button primary" type="button" hidden>＋ 添加书签</button>
+  </div>
+</div></header>
+<div class="shell">
+  <aside class="sidebar" aria-label="分组和可见范围">
+    <div class="section-label">浏览</div>
+    <nav id="views" aria-label="可见范围"></nav>
+    <div class="separator"></div>
+    <div class="section-label">分组</div>
+    <nav id="groups" aria-label="书签分组"></nav>
+    <div class="sidebar-foot"><span class="status-dot"></span><span id="access-label">公开导航</span></div>
+  </aside>
+  <main id="main">
+    <section class="hero" aria-labelledby="title">
+      <img aria-hidden="true" class="hero-art" src="/orbit.svg" alt="" width="372" height="225">
+      <div class="hero-content"><div class="eyebrow"><span></span> WAYMARK ／ BOOKMARKS</div>
+      <h1 id="title">常用网站，随手可达。</h1>
+      <p>把喜欢的链接放在一起。需要时，搜一下就能找到。</p>
+      <label class="search" for="search"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" placeholder="搜索站名、网址、分组或标签" autocomplete="off" enterkeyhint="search" aria-describedby="search-keys"><span id="search-keys" class="sr-only">输入后可用方向键选择，回车打开，Esc 清空。</span><kbd aria-hidden="true">/</kbd></label></div>
+    </section>
+    <section class="catalog" aria-labelledby="results-title">
+      <div class="catalog-head"><div><div class="section-label">目录</div><h2 id="results-title">全部书签</h2></div><span id="results-count" aria-live="polite"></span></div>
+      <div id="order-tip" class="order-tip" hidden>排序模式：拖到同类卡片前，或拖到分组标题末尾。也可点「移动」。<button type="button" id="order-done" class="button quiet">结束排序</button></div>
+      <div id="tags" class="tags" aria-label="按标签筛选"></div>
+      <div id="results" class="results" aria-busy="true"><p class="empty">正在加载书签…</p></div>
+    </section>
+    <footer class="footer"><span>路标 · WAYMARK</span><a href="https://github.com/donma033x" target="_blank" rel="noopener noreferrer">作者：Don</a></footer>
+  </main>
+</div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="login-dialog" aria-labelledby="login-title">
+  <form id="login-form" class="form">
+    <header class="dialog-head"><div><div class="section-label">私密空间</div><h2 id="login-title">登录路标</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+    <p class="hint">登录后可以查看私密书签，也可以管理目录。</p><a id="sso-entry" class="button primary wide" href="/auth/oidc/start" hidden>SSO 登录</a><p id="sso-hint" class="hint" hidden>也可以用路标密码登录。</p>
+    <label id="password-field">管理密码<input name="password" type="password" required maxlength="300" autocomplete="current-password"></label>
+    <p class="error" role="alert" hidden></p>
+    <button id="password-submit" class="button primary wide" type="submit">登录</button>
+  </form>
+</dialog>
+<dialog id="edit-dialog" aria-labelledby="edit-title">
+  <form id="edit-form" class="form">
+    <header class="dialog-head"><div><div class="section-label">书签管理</div><h2 id="edit-title">添加书签</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+    <label>名称<input name="title" required maxlength="90" placeholder="例如：团队手册" autofocus></label>
+    <label>网址<input name="url" required maxlength="2000" inputmode="url" placeholder="https://" autocomplete="off"></label>
+    <label>简介 <small>选填</small><input name="description" maxlength="250" placeholder="写一句话提醒自己这是什么"></label>
+    <div class="field-row"><label>分组<input name="group" required maxlength="40" list="group-options" placeholder="选已有分组或输入新分组"><datalist id="group-options"></datalist></label><label>可见范围<select name="visibility"><option value="private">私密 · 仅登录可见</option><option value="public">公开 · 任何人可见</option></select></label></div>
+    <p class="hint visibility-hint" id="visibility-hint">默认保存为私密。</p>
+    <label>标签 <small>选填，用逗号分隔</small><input name="tags" maxlength="260" placeholder="例如：工作, 文档"></label>
+    <div class="field-row"><label>卡片尺寸<select name="size"><option value="compact">紧凑</option><option value="normal">标准</option><option value="featured">宽卡</option></select></label><label class="check pinned-field"><input type="checkbox" name="pinned">置顶</label></div>
+    <details class="advanced"><summary>私密备注与备用网址</summary>
+      <label>仅登录后显示的备注<textarea name="note" maxlength="1200" rows="3" placeholder="例如：这个服务只在家里用。不填写密码。"></textarea></label>
+      <p class="hint">所有备用网址仅登录后可见。不探测局域网，不代理请求。</p>
+      <div id="alt-fields"></div>
+    </details>
+    <p class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="remove" class="button danger" type="button" hidden>删除</button><button class="button primary" type="submit">保存书签</button></div>
+  </form>
+</dialog>
+<dialog id="tools-dialog" aria-labelledby="tools-title">
+  <div class="form"><header class="dialog-head"><div><div class="section-label">书签管理</div><h2 id="tools-title">管理目录</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+    <button id="start-order" class="button quiet" type="button">开始排序</button>
+    <div id="address-setting" class="tool-section"><h3>本次访问的打开方式</h3><label>默认地址类型<select id="address-choice"><option value="primary">主地址</option><option value="home">家中 / 内网</option><option value="vpn">VPN</option><option value="other">其他</option></select></label><p class="hint">仅影响这一次打开的页面。书签没有匹配的备用网址时仍打开主地址。</p></div>
+    <div class="tool-section"><h3>分享和备份</h3><p class="hint">公开分享只含公开书签，不含私密备注和备用网址。</p><div class="tool-actions"><button id="export-public" class="button quiet" type="button">导出公开书签</button><button id="export-owner" class="button quiet" type="button">下载完整备份</button></div></div>
+    <div class="tool-section"><h3>导入路标 JSON</h3><label>选择备份文件<input type="file" id="import-file" accept=".json,application/json"></label><label class="check"><input type="checkbox" id="import-public">保留文件中的公开标记</label><p class="hint">默认导入为私密。重复网址会跳过，不覆盖现有书签。先预览，再写入。</p><button type="button" class="button quiet" id="import-preview">预览导入</button><div id="import-summary" hidden></div><button type="button" class="button primary" id="import-commit" hidden>确认导入</button></div>
+    <p class="error" role="alert" hidden></p>
+  </div>
+</dialog>
+<dialog id="move-dialog" aria-labelledby="move-title"><form class="form" id="move-form">
+  <header class="dialog-head"><div><div class="section-label">目录排序</div><h2 id="move-title">移动书签</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header>
+  <p id="move-name" class="hint"></p>
+  <div class="tool-actions"><button id="move-up" type="button" class="button quiet">上移</button><button id="move-down" type="button" class="button quiet">下移</button></div>
+  <label>移到分组<input name="group" required maxlength="40" list="group-options" placeholder="选择或输入新分组"></label>
+  <p class="hint">移动到目标分组末尾。不会改变公开或私密状态，也不会取消置顶。</p>
+  <p class="error" role="alert" hidden></p><button type="submit" class="button primary">移动到分组</button>
+</form></dialog>
+<dialog id="address-dialog" aria-labelledby="address-title"><div class="form"><header class="dialog-head"><div><div class="section-label">链接打开方式</div><h2 id="address-title">选择地址</h2></div><button class="iconbutton close" type="button" aria-label="关闭">×</button></header><div id="address-list" class="address-list"></div></div></dialog>
+<noscript><p class="empty">此页面需要 JavaScript 才能显示书签。</p></noscript>
+</body></html>

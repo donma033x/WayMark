@@ -1,0 +1,273 @@
+import {handleOIDC,oidcSettings,oidcIdentityKey} from './oidc.mjs';
+const encoder = new TextEncoder();
+const SESSION = '__Host-waymark';
+const MAX_AGE = 43200;
+const MAX_BOOKMARKS = 1000;
+// Keep a complete exported backup small enough to import again, even with JSON escaping.
+const MAX_CATALOG_BYTES = 450000;
+const storedBytes="length(CAST(title||url||description||group_name||tags_json||visibility||card_size||private_note||alternate_json AS BLOB))";
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const seedId = /^seed-[a-z]+$/;
+const adminVerifier = /^[a-f\d]{32}\.[a-f\d]{64}$/;
+const security = {
+  'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
+  'X-Frame-Options':'DENY', 'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'Strict-Transport-Security':'max-age=31536000'
+};
+class Problem extends Error { constructor(status, message) { super(message); this.status = status; } }
+const fail = (status, message) => { throw new Problem(status, message); };
+function json(data, status = 200, headers = {}) {
+  return Response.json(data, {status, headers:{...security, 'Cache-Control':'private, no-store', ...headers}});
+}
+const asHex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+const randomHex = n => asHex(crypto.getRandomValues(new Uint8Array(n)));
+async function sha(value) { return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value))); }
+function equals(left, right) {
+  let diff = left.length ^ right.length;
+  for (let i = 0; i < left.length; i++) diff |= left[i] ^ (right[i] ?? 0);
+  return diff === 0;
+}
+const epoch = () => Math.floor(Date.now()/1000);
+const cookie = (secret, age) => `${SESSION}=${secret}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`;
+const oidcConfigDigest=async config=>asHex(await sha(`configuration:${oidcIdentityKey(config)}:${config.origin}`));
+function loginLabel(env){
+  const v=typeof env.OIDC_LABEL==='string'?env.OIDC_LABEL.trim():'';
+  return v&&v.length<=48&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v)?v:'SSO 登录';
+}
+async function loginOptions(env,url){
+  const sso=oidcSettings(env,url.origin);
+  const configured=adminVerifier.test(env.ADMIN_VERIFIER??'');
+  let password=configured;
+  if(configured&&env.PASSWORD_LOGIN_DISABLED==='true'&&sso){
+    const digest=await oidcConfigDigest(sso);
+    password=!(await env.DB.prepare('SELECT 1 FROM oidc_verified_origins WHERE configuration_digest=?').bind(digest).first());
+  }
+  return {sso,password,label:loginLabel(env)};
+}
+async function sessionDigest(request, env, options=null, optionsForRevocation=false) {
+  const match = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)__Host-waymark=(s\.)?([a-f\d]{64})(?:;|$)/);
+  if(!match)return null;
+  const url=new URL(request.url);
+  if(match[1]){
+    const config=options?options.sso:oidcSettings(env,url.origin);
+    return config?asHex(await sha(`oidc:${oidcIdentityKey(config)}:${url.host}:${match[2]}`)):null;
+  }
+  if(!adminVerifier.test(env.ADMIN_VERIFIER ?? '')||(!optionsForRevocation&&!(options??await loginOptions(env,url)).password))return null;
+  return asHex(await sha(`${env.ADMIN_VERIFIER}:${url.host}:${match[2]}`));
+}
+async function createSession(env,url,config=null){
+  const token=randomHex(32), stamp=epoch();
+  const digest=asHex(await sha(config?`oidc:${oidcIdentityKey(config)}:${url.host}:${token}`:`${env.ADMIN_VERIFIER}:${url.host}:${token}`));
+  const statements=[env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(stamp),env.DB.prepare('INSERT INTO sessions (digest,expires_at) VALUES (?,?)').bind(digest,stamp+MAX_AGE)];
+  if(config)statements.push(env.DB.prepare('INSERT INTO oidc_verified_origins (configuration_digest,verified_at) VALUES (?,?) ON CONFLICT(configuration_digest) DO UPDATE SET verified_at=excluded.verified_at').bind(await oidcConfigDigest(config),stamp));
+  await env.DB.batch(statements);
+  return cookie(config?`s.${token}`:token,MAX_AGE);
+}
+async function authenticated(request, env,options=null) {
+  const digest = await sessionDigest(request, env, options);
+  return !!digest && !!(await env.DB.prepare('SELECT 1 FROM sessions WHERE digest = ? AND expires_at > ?').bind(digest, epoch()).first());
+}
+async function readJSON(req, max = 16000) {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type') || '')) fail(415,'请使用 JSON。');
+  if (Number(req.headers.get('content-length')) > max) fail(413, '提交内容太大。');
+  const reader = req.body?.getReader();
+  if (!reader) fail(400, '请求缺少内容。');
+  let length = 0, text = '';
+  const decode = new TextDecoder('utf-8', {fatal:true});
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      if ((length += value.byteLength) > max) { await reader.cancel(); fail(413, '提交内容太大。'); }
+      text += decode.decode(value,{stream:true});
+    }
+    const obj = JSON.parse(text + decode.decode());
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error();
+    return obj;
+  } catch (err) { if (err instanceof Problem) throw err; fail(400, '请求格式不正确。'); }
+}
+function field(value, label, max, required=false) {
+  if (typeof value !== 'string') fail(422, `${label}格式不正确。`);
+  const clean = value.trim().normalize('NFC');
+  if ((required && !clean) || clean.length > max || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(clean)) fail(422, `${label}无效，最多 ${max} 个字符。`);
+  return clean;
+}
+function validate(body) {
+  const title = field(body.title, '名称', 90, true);
+  const description = field(body.description ?? '', '简介', 250);
+  const group = field(body.group, '分组', 40, true);
+  const normalizedURL = parseURL(body.url);
+  if (!['public','private'].includes(body.visibility)) fail(422, '请选择公开或私密。');
+  if (!Array.isArray(body.tags) || body.tags.length > 10) fail(422, '每条书签最多 10 个标签。');
+  const tagMap = new Map();
+  for (const input of body.tags) {
+    const tag = field(input, '标签', 24, true);
+    if (!tagMap.has(tag.toLowerCase())) tagMap.set(tag.toLowerCase(), tag);
+  }
+  if (typeof body.pinned !== 'boolean') fail(422, '置顶状态无效。');
+  const size = body.size ?? 'normal';
+  if (!['compact','normal','featured'].includes(size)) fail(422,'请选择有效的卡片尺寸。');
+  if(body.note!==undefined && typeof body.note!=='string')fail(422,'私密备注格式无效。');
+  const note = body.note?.trim().replace(/\r\n?/g, '\n') || '';
+  if (note.length > 1200 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(note)) fail(422,'私密备注无效，最多 1200 个字符。');
+  const variants = body.alternates ?? [];
+  if (!Array.isArray(variants) || variants.length > 3) fail(422,'每张卡最多有 3 个备用网址。');
+  const modes = new Set();
+  const alternates = variants.map(a=>{
+    if (!a || typeof a !== 'object' || !['home','vpn','other'].includes(a.mode) || modes.has(a.mode)) fail(422,'备用网址类型不能重复。');
+    modes.add(a.mode);
+    return {mode:a.mode,label:field(a.label,'备用网址名称',32,true),url:parseURL(a.url)};
+  });
+  return [title, normalizedURL, description, group, JSON.stringify([...tagMap.values()]), body.visibility, +body.pinned, size, note, JSON.stringify(alternates)];
+}
+function parseURL(input){
+  const raw = field(input, '链接', 2000, true);
+  const parsed = URL.canParse(raw) ? new URL(raw) : null;
+  if (!/^https?:\/\//i.test(raw) || !parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.href.length > 2000) fail(422, '请输入完整的 HTTP 或 HTTPS 地址，不要在地址中填写账号或密码。');
+  return parsed.href;
+}
+const baseColumns = 'id,title,url,description,group_name,tags_json,visibility,pinned,card_size';
+const sort = 'group_name COLLATE NOCASE,pinned DESC,display_order,title COLLATE NOCASE,id';
+function represent(row,owner=false) {
+  const data={id:row.id,title:row.title,url:row.url,description:row.description,group:row.group_name,tags:JSON.parse(row.tags_json),visibility:row.visibility,pinned:!!row.pinned,size:row.card_size};
+  if(owner){data.note=row.private_note;data.alternates=JSON.parse(row.alternate_json);}
+  return data;
+}
+async function importPlan(input,env){
+  if (!input.data || input.data.format!=='waymark-bookmarks' || input.data.version!==1 || !Array.isArray(input.data.bookmarks) || input.data.bookmarks.length>MAX_BOOKMARKS || typeof input.preservePublic!=='boolean') fail(422,'仅支持路标版本 1 JSON，且不超过 1000 条。');
+  const {results}=await env.DB.prepare(`SELECT url,${storedBytes} AS bytes FROM bookmarks LIMIT ${MAX_BOOKMARKS}`).all();
+  const seen=new Set(results.map(x=>x.url));
+  const rows=[], invalid=[], duplicates=[];
+  for (const [index,raw] of input.data.bookmarks.entries()){
+    if (!raw || typeof raw!=='object' || Array.isArray(raw)){invalid.push({row:index+1,error:'条目格式不正确。'});continue;}
+    try{
+      const v=validate({...raw,visibility:input.preservePublic?raw.visibility:'private'});
+      if (seen.has(v[1])) {duplicates.push(index+1);continue;}
+      seen.add(v[1]); rows.push({index:index+1,value:v});
+    }catch(err){if(!(err instanceof Problem))throw err;invalid.push({row:index+1,error:err.message});}
+  }
+  if(results.length+rows.length>MAX_BOOKMARKS)fail(409,'导入后会超过书签上限，未写入。');
+  if(results.reduce((n,row)=>n+row.bytes,0)+rows.reduce((n,row)=>n+byteLen(row.value),0)>MAX_CATALOG_BYTES)fail(409,'导入后会超过目录容量上限，未写入。');
+  const stamp=asHex(await sha(JSON.stringify({rows,invalid,duplicates})));
+  return {rows,invalid,duplicates,stamp};
+}
+function byteLen(values){return encoder.encode(values.filter(x=>typeof x==='string').join('')).length;}
+const loginRequired = async (request,env)=>{if(!await authenticated(request,env))fail(401,'请先登录。');};
+async function importAction(request,env,path){
+  await loginRequired(request,env);
+  const input=await readJSON(request, 1500000);
+  const plan=await importPlan(input,env);
+  const summary={stamp:plan.stamp,accepted:plan.rows.length,invalid:plan.invalid,duplicates:plan.duplicates,items:plan.rows.slice(0,12).map(({index,value:v})=>({row:index,title:v[0],group:v[3],visibility:v[5]}))};
+  if(path.endsWith('/preview'))return json(summary);
+  if(input.stamp!==plan.stamp)fail(409,'目录或导入内容已变化，请重新预览。');
+  if(plan.invalid.length)fail(422,'文件内有错误条目，请修正后重新预览。');
+  if(!plan.rows.length)return json({...summary,added:0});
+  const payload=JSON.stringify(plan.rows.map(r=>[crypto.randomUUID(),...r.value]));
+  const byteDelta=plan.rows.reduce((sum,r)=>sum+byteLen(r.value),0);
+  const now=epoch();
+  const result=await env.DB.prepare(`WITH incoming AS MATERIALIZED (
+    SELECT CAST(key AS INTEGER) AS idx,value AS v,json_extract(value,'$[2]') AS url FROM json_each(?)
+  ), room AS MATERIALIZED (SELECT count(*) AS used,COALESCE(sum(${storedBytes}),0) AS bytes FROM bookmarks)
+  INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,display_order,created_at,updated_at)
+  SELECT json_extract(v,'$[0]'),json_extract(v,'$[1]'),url,json_extract(v,'$[3]'),json_extract(v,'$[4]'),json_extract(v,'$[5]'),json_extract(v,'$[6]'),json_extract(v,'$[7]'),json_extract(v,'$[8]'),json_extract(v,'$[9]'),json_extract(v,'$[10]'),COALESCE((SELECT max(display_order) FROM bookmarks),0)+(idx+1)*10,?,?
+  FROM incoming WHERE (SELECT used FROM room)+(SELECT count(*) FROM incoming)<=${MAX_BOOKMARKS} AND (SELECT bytes FROM room)+?<=${MAX_CATALOG_BYTES} AND NOT EXISTS (SELECT 1 FROM bookmarks AS b JOIN incoming AS i ON b.url=i.url)`).bind(payload,now,now,byteDelta).run();
+  if(result.meta.changes!==plan.rows.length)fail(409,'目录已变化或达到容量上限，未导入任何条目。');
+  return json({...summary,added:result.meta.changes});
+}
+function validId(id){return typeof id==='string' && (uuid.test(id)||seedId.test(id));}
+async function move(request,env){
+  await loginRequired(request,env);
+  const {id,beforeId,group:rawGroup}=await readJSON(request);
+  const group=field(rawGroup,'目标分组',40,true);
+  if(!validId(id) || (beforeId!==null && (!validId(beforeId) || id===beforeId))) fail(422,'书签位置无效。');
+  const result=await env.DB.prepare(`WITH candidate AS MATERIALIZED (SELECT id,pinned FROM bookmarks WHERE id=?1),
+  candidates AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY display_order,title COLLATE NOCASE,id) AS pos FROM bookmarks WHERE group_name=?2 AND id<>?1 AND pinned=(SELECT pinned FROM candidate)),
+  stack AS MATERIALIZED (SELECT id,pos*2 AS seq FROM candidates UNION ALL SELECT id,COALESCE((SELECT pos*2-1 FROM candidates WHERE id=?3),(SELECT count(*)*2+1 FROM candidates)) FROM candidate WHERE ?3 IS NULL OR EXISTS(SELECT 1 FROM candidates WHERE id=?3)),
+  placed AS MATERIALIZED (SELECT id,row_number() OVER (ORDER BY seq)*10 AS pos FROM stack WHERE EXISTS(SELECT 1 FROM candidate) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM candidates WHERE id=?3)))
+  UPDATE bookmarks SET group_name=?2,display_order=(SELECT pos FROM placed WHERE placed.id=bookmarks.id),updated_at=?4 WHERE id IN (SELECT id FROM placed)`).bind(id,group,beforeId,epoch()).run();
+  if(!result.meta.changes)fail(409,'位置已变化或置顶状态不同，请刷新后再试。');
+  return json({id});
+}
+async function api(request, env, url) {
+  const {method} = request;
+  const path = url.pathname;
+  if (method !== 'GET' && method !== 'HEAD' && request.headers.get('Origin') !== url.origin) fail(403, '请求来源无效。');
+  if (path === '/api/login' && method === 'POST') {
+    const options=await loginOptions(env,url);
+    if(!options.password)fail(options.sso?403:503,options.sso?'本站只支持 SSO 登录。':'登录还未配置。');
+    if(!env.LOGIN_LIMIT)fail(503,'登录暂时不可用。');
+    const limiter = await env.LOGIN_LIMIT.limit({key:`waymark:${request.headers.get('CF-Connecting-IP') || 'local'}`});
+    if (!limiter.success) return json({error:'尝试次数过多，请稍后再试。'},429,{'Retry-After':'60'});
+    const {password} = await readJSON(request);
+    if (typeof password !== 'string' || password.length > 300) fail(401, '密码不正确。');
+    const [salt,hex] = env.ADMIN_VERIFIER.split('.');
+    const target = Uint8Array.from(hex.match(/../g), b => Number.parseInt(b,16));
+    if (!equals(await sha(`${salt}:${password}`),target)) fail(401,'密码不正确。');
+    return json({authenticated:true},200,{'Set-Cookie':await createSession(env,url)});
+  }
+  if (path === '/api/logout' && method === 'POST') {
+    const digest = await sessionDigest(request,env,null,true);
+    if (digest) await env.DB.prepare('DELETE FROM sessions WHERE digest = ?').bind(digest).run();
+    return json({authenticated:false},200,{'Set-Cookie':cookie('',0)});
+  }
+  if (path === '/api/bookmarks' && method === 'GET') {
+    const options=await loginOptions(env,url);
+    const owner = await authenticated(request, env, options);
+    const columns = owner ? `${baseColumns},private_note,alternate_json` : baseColumns;
+    const staticFilter = owner ? '' : "WHERE visibility = 'public'";
+    const {results} = await env.DB.prepare(`SELECT ${columns} FROM bookmarks ${staticFilter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`).all();
+    const bookmarks = results.map(row=>represent(row,owner));
+    const headers = !owner && (request.headers.get('Cookie') || '').includes(`${SESSION}=`) ? {'Set-Cookie':cookie('',0)} : {};
+    return json({authenticated:owner,bookmarks,ssoAvailable:!!options.sso,ssoLabel:options.label,passwordEnabled:options.password},200,headers);
+  }
+  if (path==='/api/order' && method==='POST')return move(request,env);
+  if (['/api/import/preview','/api/import/commit'].includes(path) && method==='POST')return importAction(request,env,path);
+  if (path==='/api/export' && method==='GET'){
+    await loginRequired(request,env);
+    const full=url.searchParams.get('scope')==='owner';
+    const {results}=await env.DB.prepare(`SELECT ${baseColumns}${full?',private_note,alternate_json':''} FROM bookmarks ${full?'':"WHERE visibility='public'"} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`).all();
+    const bookmarks=results.map(row=>{const {id,...data}=represent(row,full);return data;});
+    return json({format:'waymark-bookmarks',version:1,scope:full?'owner':'public',bookmarks},200,{'Content-Disposition':`attachment; filename="waymark-${full?'backup':'public'}.json"`});
+  }
+  if (path === '/api/bookmarks' && method === 'POST') {
+    if (!await authenticated(request,env)) fail(401,'请先登录。');
+    const values = validate(await readJSON(request));
+    const id = crypto.randomUUID(), now = epoch();
+    const result = await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks) < ${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES}`).bind(id,...values,now,now,byteLen(values)).run();
+    if (!result.meta.changes) fail(409,'书签数量或存储容量已达到上限。');
+    return json({id},201);
+  }
+  if (path.startsWith('/api/bookmarks/') && ['PUT','DELETE'].includes(method)) {
+    if (!await authenticated(request,env)) fail(401,'请先登录。');
+    const id = path.slice('/api/bookmarks/'.length);
+    if (!uuid.test(id) && !seedId.test(id)) fail(404,'没有找到这条书签。');
+    let result;
+    if (method === 'PUT') {
+      const values = validate(await readJSON(request));
+      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES}`).bind(values[3],values[6],...values,epoch(),id,id,byteLen(values)).run();
+      if(!result.meta.changes && await env.DB.prepare('SELECT 1 FROM bookmarks WHERE id=?').bind(id).first())fail(409,'书签已达到存储容量上限。');
+    } else {
+      result = await env.DB.prepare('DELETE FROM bookmarks WHERE id = ?').bind(id).run();
+    }
+    if (!result.meta.changes) fail(404,'没有找到这条书签。');
+    return json({id});
+  }
+  fail(404, '没有找到这个接口。');
+}
+export default {
+  async fetch(request,env) {
+    try {
+      const url = new URL(request.url);
+      if(['/auth/oidc/start','/auth/oidc/callback'].includes(url.pathname))return await handleOIDC(request,env,{security,createSession:config=>createSession(env,url,config)});
+      if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return await api(request,env,url);
+      const asset = await env.ASSETS.fetch(request);
+      const headers = new Headers(asset.headers);
+      for (const [key,value] of Object.entries(security)) headers.set(key,value);
+      return new Response(asset.body,{status:asset.status,headers});
+    } catch (err) {
+      if (err instanceof Problem) return json({error:err.message},err.status);
+      return json({error:'服务暂时不可用，请稍后重试。'},503);
+    }
+  }
+};

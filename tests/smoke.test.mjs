@@ -1,0 +1,244 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, mkdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:net';
+import { chromium } from '@playwright/test';
+
+const remote=process.env.WAYMARK_TEST_PREVIEW;
+if(remote && (!/^https:\/\/waymark\.[a-z0-9-]+\.workers\.dev$/.test(remote) || !process.env.WAYMARK_TEST_FIXTURE_PATH)) throw new Error('Live tests are only for the isolated preview with an explicit fixture path.');
+const pass=remote? (await readFile(process.env.WAYMARK_TEST_FIXTURE_PATH,'utf8')).trim() : 'fixture-password-not-for-any-real-account';
+const salt='00000000000000000000000000000000';
+const verifier=`${salt}.${createHash('sha256').update(`${salt}:${pass}`).digest('hex')}`;
+const command=join(process.cwd(),'node_modules','.bin','wrangler');
+const env={...process.env,WRANGLER_SEND_METRICS:'false',CI:'true'};
+let dir, proc, base, browser, logs='';
+const fixture={title:'Fixture private link',url:'https://example.org/private-path',description:'Private description only',group:'Fixture-only group',tags:['SecretFixtureTag'],visibility:'private',pinned:true};
+async function req(path, {method='GET',body,cookie,origin=base,headers:extra={}}={}){
+  const headers={...extra};if(method!=='GET')headers.Origin=origin;if(body!==undefined)headers['Content-Type']='application/json';if(cookie)headers.Cookie=cookie;
+  return fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+}
+async function login() {
+  const r=await req('/api/login',{method:'POST',body:{password:pass}});
+  assert.equal(r.status,200,await r.clone().text());
+  const header=r.headers.get('set-cookie');
+  for(const term of ['__Host-waymark=','Max-Age=43200','HttpOnly','Secure','SameSite=Strict','Path=/']) assert.ok(header.includes(term));
+  return header.split(';')[0];
+}
+async function unlisted(response){
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+  const text=await response.text();
+  const json=JSON.parse(text);
+  assert.equal(json.authenticated,false);
+  assert.ok(json.bookmarks.every(x=>x.visibility==='public'));
+  for(const value of Object.values({...fixture,tags:fixture.tags[0]}).filter(x=>typeof x==='string'&&x!=='private'))assert.ok(!text.includes(value),`unexpected data: ${value}`);
+  return json;
+}
+before(async()=>{
+  if(remote){base=remote;browser=await chromium.launch();return;}
+  dir=await mkdtemp(join(tmpdir(),'waymark-tests-'));
+  const socket=createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const {port}=socket.address();await new Promise(r=>socket.close(r));
+  base=`http://127.0.0.1:${port}`;
+  const migration=spawnSync(command,['d1','migrations','apply','DB','--local','--persist-to',dir],{env,encoding:'utf8'});
+  assert.equal(migration.status,0,migration.stdout+migration.stderr);
+  proc=spawn(command,['dev','--local','--ip','127.0.0.1','--port',String(port),'--inspector-port','0','--persist-to',dir,'--var',`ADMIN_VERIFIER:${verifier}`,'--var','PASSWORD_LOGIN_DISABLED:true'],{env,detached:true});
+  for(const stream of [proc.stdout,proc.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-5000);});
+  for(let i=0;i<120;i++){
+    try{const r=await req('/api/bookmarks');if(r.ok){browser=await chromium.launch();return;}}catch(e){if(e.message!=='fetch failed')throw e;}
+    await new Promise(r=>setTimeout(r,100));
+  }
+  throw new Error(logs);
+});
+after(async()=>{
+  await browser?.close();
+  if(proc?.pid)try{process.kill(-proc.pid,'SIGTERM');}catch{}
+  if(dir)await rm(dir,{force:true,recursive:true});
+});
+test('public service ships only real public seed links, no credential or private fixture in static responses',async()=>{
+  const json=await unlisted(await req('/api/bookmarks'));
+  assert.equal(json.bookmarks.length,7);
+  if(!remote){assert.equal(json.passwordEnabled,true);assert.equal(json.ssoAvailable,false);assert.equal(json.ssoLabel,'SSO 登录');}
+  for(const path of ['/','/app.js','/style.css','/icon.svg','/orbit.svg']){
+    const r=await req(path);assert.equal(r.status,200);assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+    const text=await r.text();assert.ok(!text.includes(pass));assert.ok(!text.includes(verifier));assert.ok(!text.includes(fixture.title));
+  }
+});
+test('only owner sees private titles, URLs, groups, tags and descriptions; CSRF and validation reject bad writes',async()=>{
+  assert.equal((await req('/api/bookmarks',{method:'POST',body:fixture})).status,401);
+  assert.equal((await req('/api/login',{method:'POST',body:{password:'wrong'}})).status,401);
+  const cookie=await login();
+  assert.equal((await req('/api/bookmarks',{method:'POST',body:fixture,cookie,origin:'https://example.com'})).status,403);
+  assert.equal((await req('/api/bookmarks',{method:'POST',body:{...fixture,url:'javascript:alert(1)'},cookie})).status,422);
+  assert.equal((await req('/api/bookmarks',{method:'POST',body:{...fixture,url:'https://name:pw@example.org'},cookie})).status,422);
+  const created=await req('/api/bookmarks',{method:'POST',body:fixture,cookie});assert.equal(created.status,201,await created.clone().text());
+  const {id}=await created.json();
+  await unlisted(await req('/api/bookmarks'));
+  await unlisted(await req('/api/bookmarks',{cookie:'__Host-waymark='+'a'.repeat(64)}));
+  assert.equal((await req(`/api/bookmarks/${id}`,{method:'DELETE'})).status,401);
+  const owner=await req('/api/bookmarks',{cookie}); assert.equal(owner.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual((await owner.json()).bookmarks.find(x=>x.id===id),{id,...fixture,note:'',alternates:[],size:'normal'});
+  const update=await req(`/api/bookmarks/${id}`,{cookie,method:'PUT',body:{...fixture,title:'Edited API fixture',tags:['tag','TAG']}});assert.equal(update.status,200);
+  const after=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks.find(x=>x.id===id); assert.equal(after.title,'Edited API fixture');assert.deepEqual(after.tags,['tag']);
+  assert.equal((await req(`/api/bookmarks/${id}`,{cookie,method:'DELETE'})).status,200);
+  assert.equal((await req(`/api/bookmarks/${id}`,{cookie,method:'DELETE'})).status,404);
+  const logout=await req('/api/logout',{method:'POST',cookie});assert.equal(logout.status,200);assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
+  await unlisted(await req('/api/bookmarks',{cookie}));
+});
+test('Chromium desktop: keyboard search, grouping, tags, owner login, private default, and persistent add/edit/delete',async()=>{
+  const page=await browser.newPage({viewport:{width:1440,height:980},colorScheme:'light'});
+  const issues=[];page.on('pageerror',e=>issues.push(e.message));page.on('console',m=>{if(m.type()==='error')issues.push(m.text());});
+  await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'作者：Don',exact:true}).getAttribute('href'),'https://github.com/donma033x');
+  await page.keyboard.press('/');assert.ok(await page.locator('#search').evaluate(el=>el===document.activeElement));
+  await page.locator('#search').fill('mdn 前端');assert.equal(await page.locator('.card').count(),1);
+  await page.locator('#search').fill('');
+  await page.getByRole('button',{name:/开发/}).click();assert.equal(await page.locator('.card').count(),3);
+  await page.getByRole('button',{name:'# 文档',exact:true}).click();assert.equal(await page.locator('.card').count(),2);
+  await page.getByRole('button',{name:/全部书签/}).click();
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-desktop.png'),fullPage:true,animations:'disabled'});
+  await page.getByRole('button',{name:'登录',exact:true}).click();
+  await page.getByLabel('管理密码').fill(pass);
+  await page.getByRole('dialog').getByRole('button',{name:'登录',exact:true}).click();
+  await page.getByRole('button',{name:/添加书签/}).click();
+  const form=page.getByRole('dialog');
+  assert.equal(await form.getByRole('combobox',{name:/可见范围/}).inputValue(),'private');
+  await form.getByRole('textbox',{name:'名称',exact:true}).fill('验收用 · 内部手册');
+  await form.getByRole('textbox',{name:'网址',exact:true}).fill('https://example.org/team-handbook');
+  await form.getByLabel('简介').fill('仅供本地验收使用，不是正式书签。');
+  await form.getByLabel('分组').fill('个人资料');
+  await form.getByLabel('标签').fill('验收，机密验收标签');
+  await form.getByLabel('置顶').check();
+  await form.getByRole('button',{name:'保存书签'}).click();
+  await page.getByRole('link',{name:'验收用 · 内部手册',exact:true}).waitFor();
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-private-preview.png'),fullPage:true,animations:'disabled'});
+  await page.getByRole('button',{name:'编辑 验收用 · 内部手册'}).click();
+  await form.getByRole('textbox',{name:'名称',exact:true}).fill('验收用 · 修改后手册');
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-editor.png'),animations:'disabled'});
+  await form.getByRole('button',{name:'保存书签'}).click();
+  await page.getByRole('link',{name:'验收用 · 修改后手册',exact:true}).waitFor();
+  const guest=await browser.newPage();await guest.goto(base);try{await guest.getByRole('link',{name:'GitHub',exact:true}).waitFor({timeout:10000});}catch(e){throw new Error(`Guest failed to render: ${await guest.locator('body').innerText()}`,{cause:e});}
+  for(const target of ['验收用','个人资料','机密验收标签']) assert.ok(!(await guest.locator('body').innerText()).includes(target));
+  await guest.close();
+  await page.reload();await page.getByRole('link',{name:'验收用 · 修改后手册',exact:true}).waitFor();
+  await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByRole('button',{name:'登录',exact:true}).waitFor();
+  assert.equal(await page.getByText('验收用 · 修改后手册').count(),0);
+  await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByLabel('管理密码').fill(pass);await page.getByRole('dialog').getByRole('button',{name:'登录',exact:true}).click();
+  await page.getByRole('button',{name:'编辑 验收用 · 修改后手册'}).click();page.once('dialog',d=>d.accept());await form.getByRole('button',{name:'删除'}).click();
+  await page.getByText('已删除书签。').waitFor();assert.equal(await page.getByText('验收用 · 修改后手册').count(),0);
+  assert.deepEqual(issues,[]);await page.close();
+});
+test('Chromium mobile: no horizontal overflow, readable cards, filter and dark mode',async()=>{
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,colorScheme:'light'});
+  await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+  assert.equal(await page.locator('.card').count(),7);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-mobile.png'),fullPage:true,animations:'disabled'});
+  await page.getByRole('button',{name:/工具/}).click();assert.equal(await page.locator('.card').count(),2);
+  await page.getByRole('button',{name:'切换深浅主题'}).click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  await page.reload();await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-mobile-dark.png'),fullPage:true,animations:'disabled'});
+  await page.close();
+  const narrow=await browser.newPage({viewport:{width:320,height:740},isMobile:true,hasTouch:true,deviceScaleFactor:1,colorScheme:'light'});
+  await narrow.goto(base);await narrow.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+  assert.ok(await narrow.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  if(process.env.WAYMARK_SHOTS)await narrow.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-mobile-320.png'),fullPage:true,animations:'disabled'});
+  await narrow.close();
+});
+test('Cloudflare login throttling activates after repeated failures and does not affect public reads',{skip:!!remote},async()=>{
+  for(let i=0;i<15;i++){
+    const r=await req('/api/login',{method:'POST',body:{password:'wrong'},headers:{'CF-Connecting-IP':'192.0.2.14'}});
+    if(r.status===429){assert.match(r.headers.get('retry-after'),/60/);return void await unlisted(await req('/api/bookmarks'));}
+    assert.equal(r.status,401);
+  }
+  assert.fail('No rate limiting');
+});
+if(process.env.WAYMARK_SHOTS)await mkdir(process.env.WAYMARK_SHOTS,{recursive:true});
+
+test('Waymark backup API defaults to public-only, owner backup includes protected fields, and imports preview/validate/dedupe atomically',async()=>{
+  const cookie=await login();
+  const ownerSecret='QA-only private note distinct';const altURL='http://nas.qatest.invalid/hidden';
+  const publicRich={...fixture,title:'QA public card with owner fields',url:'https://example.org/qa-rich-export',visibility:'public',size:'featured',note:ownerSecret,alternates:[{mode:'home',label:'Home QA secret name',url:altURL}]};
+  const denied=await req('/api/export');assert.equal(denied.status,401);
+  const created=await req('/api/bookmarks',{cookie,method:'POST',body:publicRich});assert.equal(created.status,201,await created.clone().text());const {id}=await created.json();
+  const withOwner=await req('/api/bookmarks',{cookie});const found=(await withOwner.json()).bookmarks.find(x=>x.id===id);assert.equal(found.note,ownerSecret);assert.equal(found.alternates[0].url,altURL);assert.equal(found.size,'featured');
+  const guest=await req('/api/bookmarks');const guestData=await guest.json();const guestRow=guestData.bookmarks.find(x=>x.id===id);
+  assert.ok(guestRow);for(const key of ['note','alternates','display_order'])assert.ok(!Object.hasOwn(guestRow,key));
+  const exp=await req('/api/export',{cookie});assert.equal(exp.status,200);assert.match(exp.headers.get('content-disposition'),/waymark-public.json/);
+  const publicText=await exp.text();assert.ok(publicText.includes(publicRich.title));for(const marker of [ownerSecret,altURL,'Home QA secret name','"note"','"alternates"'])assert.ok(!publicText.includes(marker));
+  const full=await req('/api/export?scope=owner',{cookie});const exportData=await full.json();assert.equal(exportData.scope,'owner');assert.equal(exportData.version,1);assert.equal(exportData.bookmarks.find(x=>x.url===publicRich.url).note,ownerSecret);
+  assert.equal((await req('/api/import/preview',{method:'POST',body:{}})).status,401);
+  const imported={...publicRich,title:'QA imported once',url:'https://example.org/qa-imported-once',group:'QA import new group',tags:['qa-only-import']};
+  const second={...imported,title:'QA imported twice',url:'https://example.org/qa-imported-twice'};
+  const wrap=bookmarks=>({data:{format:'waymark-bookmarks',version:1,bookmarks},preservePublic:false});
+  const wrong=wrap([imported,{...imported,url:'javascript:alert(1)'}]);
+  const invalid=await (await req('/api/import/preview',{cookie,method:'POST',body:wrong})).json();assert.equal(invalid.invalid.length,1);assert.equal(invalid.accepted,1);
+  assert.equal((await req('/api/import/commit',{cookie,method:'POST',body:{...wrong,stamp:invalid.stamp}})).status,422);
+  const body=wrap([imported,second,imported,publicRich]); const preview=await (await req('/api/import/preview',{cookie,method:'POST',body})).json();
+  assert.equal(preview.accepted,2);assert.deepEqual(preview.duplicates,[3,4]);assert.ok(preview.items.every(x=>x.visibility==='private'));
+  assert.equal((await req('/api/import/commit',{cookie,method:'POST',body:{...body,stamp:'wrong'}})).status,409);
+  const apply=await req('/api/import/commit',{cookie,method:'POST',body:{...body,stamp:preview.stamp}});assert.equal(apply.status,200,await apply.clone().text());assert.equal((await apply.json()).added,2);
+  assert.equal((await req('/api/import/commit',{cookie,method:'POST',body:{...body,stamp:preview.stamp}})).status,409);
+  const after=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks.filter(x=>x.group==='QA import new group');
+  assert.equal(after.length,2);assert.ok(after.every(x=>x.visibility==='private'));
+  const anonExport=await (await req('/api/export',{cookie})).text();assert.ok(!anonExport.includes('QA import new group'));
+  for(const target of [id,...after.map(x=>x.id)])assert.equal((await req(`/api/bookmarks/${target}`,{method:'DELETE',cookie})).status,200);
+  await req('/api/logout',{method:'POST',cookie});
+});
+
+test('Browser covers keyboard ranking/open, mixed card sizes, private note + address choice, desktop drag, phone moves and JSON preview',async()=>{
+  const page=await browser.newPage({viewport:{width:1366,height:980},colorScheme:'light',acceptDownloads:true});
+  await page.route('https://github.com/',r=>r.fulfill({status:200,body:'Search open interception'}));
+  await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
+  await page.keyboard.press('/');await page.locator('#search').fill('GitHub');
+  assert.equal(await page.locator('.keyboard-active h3').textContent(),'GitHub');
+  await page.keyboard.press('ArrowDown');assert.equal(await page.locator('.keyboard-active h3').textContent(),'GitHub');
+  const popupPromise=page.waitForEvent('popup');await page.keyboard.press('Enter');const popup=await popupPromise;await popup.close();
+  await page.keyboard.press('Escape');assert.equal(await page.locator('#search').inputValue(),'');
+  await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByLabel('管理密码').fill(pass);await page.getByRole('dialog').getByRole('button',{name:'登录',exact:true}).click();
+  const cookie=await login();
+  const data={...fixture,visibility:'public',title:'QA New Editor Card',url:'https://example.org/qa-editor',group:'QA private test group',note:'QA only note on public card',size:'featured',alternates:[{mode:'vpn',label:'QA VPN',url:'http://vault.qa.invalid/vpn'}],pinned:false};
+  const altCompact={...data,visibility:'private',title:'QA Compact',url:'https://example.org/qa-compact',size:'compact',alternates:[],note:''};
+  const c=await req('/api/bookmarks',{cookie,method:'POST',body:data}), other=await req('/api/bookmarks',{cookie,method:'POST',body:altCompact});
+  assert.equal(c.status,201,await c.clone().text());assert.equal(other.status,201,await other.clone().text());const one=(await c.json()).id,two=(await other.json()).id;
+  await page.reload();await page.getByText('QA only note on public card').waitFor();
+  assert.equal(await page.locator(`[data-id="${one}"]`).getAttribute('data-size'),'featured');assert.equal(await page.locator(`[data-id="${two}"]`).getAttribute('data-size'),'compact');
+  await page.getByRole('button',{name:'选择 QA New Editor Card 的地址'}).click();
+  assert.equal(await page.getByRole('link',{name:/QA VPN/}).getAttribute('href'),data.alternates[0].url);
+  await page.getByRole('dialog').getByRole('button',{name:'关闭'}).click();
+  await page.getByRole('button',{name:'管理',exact:true}).click();await page.locator('#address-choice').selectOption('vpn');
+  await page.getByRole('dialog').getByRole('button',{name:'关闭'}).click();
+  assert.equal(await page.getByRole('link',{name:data.title,exact:true}).getAttribute('href'),data.alternates[0].url);
+  await page.reload();await page.getByText('QA only note on public card').waitFor();assert.equal(await page.getByRole('link',{name:data.title,exact:true}).getAttribute('href'),data.url);
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-v2-cards.png'),fullPage:true,animations:'disabled'});
+  await page.getByRole('button',{name:'管理',exact:true}).click();await page.getByRole('button',{name:'开始排序'}).click();
+  const before=await page.getByRole('heading',{name:'阅读',exact:true}).count();assert.equal(before,1);
+  await page.locator(`[data-id="${one}"]`).dragTo(page.getByRole('heading',{name:'阅读',exact:true}));await page.getByText('顺序已保存。').waitFor();
+  let list=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks;assert.equal(list.find(x=>x.id===one).group,'阅读');assert.equal(list.find(x=>x.id===one).visibility,'public');
+  await page.setViewportSize({width:320,height:740});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button',{name:'移动 QA Compact',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.getByLabel('移到分组').fill('阅读');
+  await dialog.getByRole('button',{name:'移动到分组'}).click();await page.getByText('书签已移动。').waitFor();
+  list=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks;assert.equal(list.find(x=>x.id===two).group,'阅读');assert.equal(list.find(x=>x.id===two).visibility,'private');
+  await page.getByRole('button',{name:'移动 QA Compact',exact:true}).click();await dialog.getByRole('button',{name:'上移',exact:true}).click();await page.getByText('顺序已保存。').waitFor();
+  list=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks;assert.ok(list.findIndex(x=>x.id===two)<list.findIndex(x=>x.id===one));
+  if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-v2-mobile-sort.png'),fullPage:true,animations:'disabled'});
+  await page.getByRole('button',{name:'结束排序'}).click();await page.getByRole('button',{name:'管理',exact:true}).click();
+  const downloads=page.waitForEvent('download');await dialog.getByRole('button',{name:'导出公开书签'}).click();assert.equal((await downloads).suggestedFilename(),'waymark-public.json');
+  const uploaded={format:'waymark-bookmarks',version:1,bookmarks:[{...data,title:'导入预览测试',url:'https://example.org/qa-ui-import'}]};
+  await page.locator('#import-file').setInputFiles({name:'preview.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(uploaded))});
+  await dialog.getByRole('button',{name:'预览导入'}).click();await dialog.getByText('导入预览测试').waitFor();
+  assert.match(await page.locator('#import-summary').innerText(),/私密/);
+  if(process.env.WAYMARK_SHOTS){await page.setViewportSize({width:1366,height:980});await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'waymark-v2-import.png'),animations:'disabled'});}
+  await dialog.getByRole('button',{name:'确认导入'}).click();await page.getByText('已导入 1 条书签。').waitFor();
+  const imported=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks.find(x=>x.title==='导入预览测试');assert.ok(imported);assert.equal(imported.visibility,'private');
+  const guest=await browser.newPage();await guest.goto(base);await guest.getByRole('link',{name:data.title,exact:true}).waitFor();assert.equal(await guest.getByText('QA only note on public card').count(),0);assert.equal(await guest.getByText('QA Compact').count(),0);assert.equal(await guest.getByRole('link',{name:data.title,exact:true}).getAttribute('href'),data.url);await guest.close();
+  for(const id of [one,two,imported.id])assert.equal((await req(`/api/bookmarks/${id}`,{cookie,method:'DELETE'})).status,200);
+  await req('/api/logout',{method:'POST',cookie});await page.close();
+});
