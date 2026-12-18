@@ -1,4 +1,4 @@
-import {targetURL,updateIndicators,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
+import {targetURL,updateIndicators,refreshBookmarkIcon,ICON_REFRESH_CRON,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
 import {claimsList,grantMatch} from './access.mjs';
 import {allowLoginAttempt} from './login-limit.mjs';
 import {handleOIDC,oidcSettings,oidcIdentityKey} from './oidc.mjs';
@@ -317,13 +317,32 @@ async function favicon(request,env,id){
   if(!url)fail(404,'没有图标。');
   const icon=await env.DB.prepare('SELECT mime,bytes FROM favicon_cache WHERE origin=? AND mime IS NOT NULL').bind(url.origin).first();
   if(!icon?.bytes)fail(404,'没有图标。');
-  return new Response(request.method==='HEAD'?null:Uint8Array.from(icon.bytes),{headers:{...security,'Content-Type':icon.mime,'Content-Security-Policy':"sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'",'Cache-Control':'private, max-age=86400','Cross-Origin-Resource-Policy':'same-origin'}});
+  const bytes=Uint8Array.from(icon.bytes),etag=`"${asHex(await sha(bytes))}"`;
+  const headers={...security,'Content-Type':icon.mime,'Content-Security-Policy':"sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'",'Cache-Control':'private, no-cache','Cross-Origin-Resource-Policy':'same-origin',ETag:etag};
+  const tags=(request.headers.get('If-None-Match')||'').split(',').map(t=>t.trim().replace(/^W\//,''));
+  if(tags.includes('*')||tags.includes(etag))return new Response(null,{status:304,headers});
+  return new Response(request.method==='HEAD'?null:bytes,{headers});
+}
+async function refreshFavicon(request,env,id){
+  await loginRequired(request,env);
+  if(!validId(id))fail(404,'没有找到这条书签。');
+  const row=await env.DB.prepare("SELECT id,url FROM bookmarks WHERE id=? AND visibility='public'").bind(id).first();
+  if(!row)fail(404,'没有找到这条公开书签。');
+  const link=targetURL(row.url);
+  if(!link)fail(422,'只有公网 HTTPS 书签支持刷新图标。');
+  const {status,bytes}=await refreshBookmarkIcon(env.DB,row,link.origin);
+  if(status==='conflict')fail(409,'这条书签已更改，请重试。');
+  return json({status,...(bytes?{version:asHex(await sha(bytes))}:{})});
 }
 async function api(request, env, url, settings) {
   const {method} = request;
   const path = url.pathname;
   if (method !== 'GET' && method !== 'HEAD' && request.headers.get('Origin') !== url.origin) fail(403, '请求来源无效。');
-  if(path.startsWith('/api/favicon/')&&['GET','HEAD'].includes(method))return favicon(request,env,path.slice('/api/favicon/'.length));
+  if(path.startsWith('/api/favicon/')){
+    const id=path.slice('/api/favicon/'.length);
+    if(['GET','HEAD'].includes(method))return favicon(request,env,id);
+    if(method==='POST')return refreshFavicon(request,env,id);
+  }
   if(path==='/api/admin/group-access'&&['GET','PUT'].includes(method))return groupAccess(request,env,url);
   if(path==='/api/read-later'||path.startsWith('/api/read-later/'))return readLater(request,env,path);
   if(path==='/api/admin/settings'&&['GET','PUT'].includes(method))return adminSettings(request,env,url,settings);
@@ -359,7 +378,10 @@ async function api(request, env, url, settings) {
     const icons=new Set(cached.map(x=>x.origin)), checks=new Map(health.map(x=>[x.bookmark_id,x]));
     const bookmarks=results.map(row=>{
       const out=represent(row,owner), link=targetURL(row.url);
-      if(row.visibility==='public'&&link&&icons.has(link.origin))out.favicon=`/api/favicon/${row.id}`;
+      if(row.visibility==='public'&&link){
+        if(icons.has(link.origin))out.favicon=`/api/favicon/${row.id}`;
+        if(owner)out.faviconRefreshable=true;
+      }
       if(row.check_enabled&&(owner||row.visibility==='public')){
         const health=checks.get(row.id);
         out.status=health?.target===link?.href?health?.status??'unknown':'unknown';
@@ -405,7 +427,7 @@ async function api(request, env, url, settings) {
   fail(404, '没有找到这个接口。');
 }
 export default {
-  async scheduled(event,env){ await updateIndicators(env,Math.floor(event.scheduledTime/1000)); },
+  async scheduled(event,env){ await updateIndicators(env,Math.floor(event.scheduledTime/1000),fetch,event.cron===ICON_REFRESH_CRON); },
   async fetch(request,env) {
     try {
       const url = new URL(request.url);

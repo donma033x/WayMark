@@ -4,8 +4,9 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {chromium} from '@playwright/test';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
-import {checkLink,fetchIcon,publicDNS,publicIPv4,rasterType,targetURL,updateIndicators} from '../src/link-indicators.mjs';
+import {checkLink,fetchIcon,publicDNS,publicIPv4,rasterType,targetURL,updateIndicators,ICON_TTL,NEGATIVE_TTL} from '../src/link-indicators.mjs';
 const png=await readFile('public/pwa-192.png');
+const larger=await readFile('public/pwa-512.png');
 const image=()=>new Response(png,{headers:{'content-type':'image/png'}});
 const svg='<svg viewBox="0 0 64 64" width="64" height="64"><rect width="64" height="64" fill="#226699" /></svg>';
 function fakeNetwork(events){
@@ -50,7 +51,14 @@ test('targets, DNS checks, favicon formats and reachability classifications are 
 test('D1 stores cron output once per origin, guest serves cached icon and status, mobile and desktop render it',async()=>{
   const password='test-only-long-password', salt='00000000000000000000000000000000';
   const verifier=`${salt}.${createHash('sha256').update(`${salt}:${password}`).digest('hex')}`;
-  const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'waymark',modules:true,scriptPath:'dist/waymark-single-file.js',compatibilityDate:'2026-12-18',bindings:{ADMIN_VERIFIER:verifier},d1Databases:{DB:'waymark-local-link-indicators'}}]}));
+  let manualBody=null;const manualEvents=[];
+  const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'waymark',modules:true,scriptPath:'dist/waymark-single-file.js',compatibilityDate:'2026-12-18',bindings:{ADMIN_VERIFIER:verifier},d1Databases:{DB:'waymark-local-link-indicators'},outboundService:async req=>{
+    const url=new URL(req.url);manualEvents.push(url.href);
+    assert.equal(req.headers.get('cookie'),null);assert.equal(req.headers.get('referer'),null);
+    if(url.hostname==='cloudflare-dns.com')return fakeNetwork([])(url,{redirect:'manual'});
+    if(url.hostname==='ok.demo.site'&&url.pathname==='/favicon.ico'&&manualBody)return new Response(manualBody,{headers:{'content-type':'image/png'}});
+    return new Response(null,{status:404});
+  }}]}));
   const browser=await chromium.launch();
   try{
     const db=await mf.getD1Database('DB');
@@ -96,6 +104,24 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
     assert.equal(status.bookmarks.find(b=>b.id===noIcon.id).favicon,undefined);
     assert.equal(events.length,checked);
     assert.equal((await mf.dispatchFetch('http://localhost/api/favicon/'+privateItem.id)).status,404);
+    const assetURL='http://localhost'+status.bookmarks.find(b=>b.id===a.id).favicon;
+    assert.ok(!status.bookmarks.some(b=>b.faviconRefreshable));
+    assert.equal((await mf.dispatchFetch(assetURL,{method:'POST',headers:{origin:'http://localhost'}})).status,401);
+    assert.equal((await mf.dispatchFetch(assetURL,{method:'POST',headers:{origin:'https://outside.demo.site',cookie}})).status,403);
+    assert.equal((await mf.dispatchFetch('http://localhost/api/favicon/'+privateItem.id,{method:'POST',headers:{origin:'http://localhost',cookie}})).status,404);
+    assert.equal(manualEvents.length,0);
+    const refresh=async()=>{
+      const r=await mf.dispatchFetch(assetURL,{method:'POST',headers:{origin:'http://localhost',cookie}});
+      assert.equal(r.status,200,await r.clone().text());return r.json();
+    };
+    assert.equal((await refresh()).status,'retained');
+    assert.deepEqual(Buffer.from(await (await mf.dispatchFetch(assetURL)).arrayBuffer()),png);
+    manualBody=png;
+    assert.equal((await refresh()).status,'unchanged');
+    const cached=await mf.dispatchFetch(assetURL,{headers:{'If-None-Match':asset.headers.get('etag')}});
+    assert.equal(cached.status,304);
+    assert.equal(cached.headers.get('cache-control'),'private, no-cache');
+
     for(const width of [1360,390]){
       const page=await browser.newPage({viewport:{width,height:850},isMobile:width===390,hasTouch:width===390});
       const base=(await mf.ready).origin;
@@ -113,9 +139,43 @@ test('D1 stores cron output once per origin, guest serves cached icon and status
         const toggle=page.getByRole('switch',{name:'检查主地址是否在线'});assert.ok(await toggle.isChecked());await toggle.uncheck();
         await page.getByRole('button',{name:'保存书签'}).click();await page.getByText('已保存修改。').waitFor();
         assert.equal(await page.getByText('无法访问',{exact:true}).count(),0);
+        assert.equal(await page.locator('#refresh-icon').isVisible(),false);
+        await page.getByRole('button',{name:'编辑 Fixture status up'}).click();
+        await page.locator('#edit-form [name=url]').fill('https://unsaved.demo.site/');
+        assert.equal(await page.locator('#refresh-icon').isVisible(),false);
+        await page.locator('#edit-form [name=url]').fill('https://ok.demo.site/health?token=removed');
+        manualBody=larger;
+        await page.getByRole('button',{name:'刷新图标'}).click();await page.getByText('已刷新图标。').waitFor();
+        if(process.env.WAYMARK_SHOTS)await page.screenshot({path:`${process.env.WAYMARK_SHOTS}/link-indicators-admin-refresh.png`});
+        await page.keyboard.press('Escape');
+        const updated=page.locator(`[data-id="${a.id}"] img.favicon.ready`);await updated.waitFor();
+        assert.match(await updated.getAttribute('src'),/\?v=[a-f0-9]{64}$/);
+        assert.equal(await updated.evaluate(img=>img.naturalWidth),512);
+        assert.equal(await page.locator(`[data-id="${duplicate.id}"] img.favicon.ready`).evaluate(img=>img.naturalWidth),512);
+        assert.ok(!manualEvents.some(url=>url.includes('unsaved.demo.site')||url.includes('token=')||url.includes('private.demo.site')));
+
       }
       await page.close();
     }
+    const latest=await db.prepare("SELECT max(checked_at) AS stamp FROM favicon_cache WHERE mime IS NOT NULL").first();
+    const weekly=latest.stamp+ICON_TTL;
+    await db.prepare('UPDATE bookmarks SET check_enabled=0').run();
+    const weeklyNetwork=async(url,options)=>new URL(url).hostname==='cloudflare-dns.com'?fakeNetwork(events)(url,options):(events.push({url:String(url),method:options.method}),new Response(null,{status:404}));
+    // Even an expired good hit is never fetched by the 15-minute miss job.
+    events.length=0;
+    await updateIndicators({DB:db},weekly,weeklyNetwork);
+    assert.ok(events.some(x=>x.url==='https://no-icon.demo.site/favicon.ico'));
+    assert.ok(!events.some(x=>x.url==='https://ok.demo.site/favicon.ico'||x.url==='https://down.demo.site/favicon.ico'));
+    events.length=0;
+    await updateIndicators({DB:db},now+ICON_TTL-1,weeklyNetwork,true);
+    assert.equal(events.length,0);
+    await updateIndicators({DB:db},weekly,weeklyNetwork,true);
+    assert.ok(events.some(x=>x.url==='https://ok.demo.site/favicon.ico'));
+    assert.ok(!events.some(x=>x.url==='https://no-icon.demo.site/favicon.ico'));
+    assert.deepEqual(Buffer.from(await (await mf.dispatchFetch(assetURL)).arrayBuffer()),larger);
+    events.length=0;
+    await updateIndicators({DB:db},weekly+NEGATIVE_TTL-1,weeklyNetwork);
+    assert.equal(events.length,0);
     await db.prepare('UPDATE bookmarks SET visibility=? WHERE id=?').bind('private',a.id).run();
     assert.equal((await mf.dispatchFetch('http://localhost/api/favicon/'+a.id)).status,404);
   }finally{await browser.close();await mf.dispose();}

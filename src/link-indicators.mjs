@@ -6,7 +6,8 @@ const BROWSER_UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 const REDIRECTS=new Set([301,302,303,307,308]);
 const MAX_ICONS_PER_RUN=3, MAX_CHECKS_PER_RUN=9;
 export const MAX_PROBES=18;
-export const ICON_TTL=60*60*24*14, NEGATIVE_TTL=60*60*24*2;
+export const ICON_TTL=60*60*24*7, NEGATIVE_TTL=60*60*24*2;
+export const ICON_REFRESH_CRON='7 * * * *';
 export const STALE_AFTER=60*90;
 
 // The Worker never probes raw IPs, localhost/private suffixes or custom ports.
@@ -206,7 +207,29 @@ export async function fetchIcon(origin,request=fetch,dns=publicDNS,requestLimit=
   }
   return null;
 }
-export async function updateIndicators(env,stamp=Math.floor(Date.now()/1000),request=fetch){
+// Keep a working icon on a transient failure. If the image is identical, only
+// advance the attempt timestamp. The optional guard protects an in-flight manual
+// refresh if the owner edits, privatizes or removes its bookmark meanwhile.
+function faviconWrite(db,origin,icon,stamp,bookmark){
+  const guard=bookmark?"WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND url=? AND visibility='public')":'WHERE true';
+  return db.prepare(`INSERT INTO favicon_cache(origin,mime,bytes,checked_at) SELECT ?,?,?,? ${guard}
+    ON CONFLICT(origin) DO UPDATE SET mime=COALESCE(excluded.mime,favicon_cache.mime),
+      bytes=CASE WHEN excluded.mime IS NULL OR (favicon_cache.mime IS excluded.mime AND favicon_cache.bytes IS excluded.bytes) THEN favicon_cache.bytes ELSE excluded.bytes END,
+      checked_at=excluded.checked_at WHERE excluded.checked_at>=favicon_cache.checked_at`
+  ).bind(origin,icon?.mime??null,icon?.bytes?.buffer??null,stamp,...(bookmark?[bookmark.id,bookmark.url]:[]));
+}
+export async function refreshBookmarkIcon(db,bookmark,origin,request=fetch){
+  const icon=await fetchIcon(origin,request), stamp=Math.floor(Date.now()/1000);
+  const [before,stored]=await db.batch([
+    db.prepare('SELECT mime, (mime IS ? AND bytes IS ?) AS same FROM favicon_cache WHERE origin=?').bind(icon?.mime??null,icon?.bytes?.buffer??null,origin),
+    faviconWrite(db,origin,icon,stamp,bookmark)
+  ]);
+  if(!stored.meta.changes)return {status:'conflict'};
+  const old=before.results[0];
+  if(!icon)return {status:old?.mime?'retained':'missing'};
+  return old?.same?{status:'unchanged'}:{status:'updated',bytes:icon.bytes};
+}
+export async function updateIndicators(env,stamp=Math.floor(Date.now()/1000),request=fetch,refreshCached=false){
   const [{results:links},{results:cache},{results:checks}]=await env.DB.batch([
     env.DB.prepare("SELECT id,url,visibility,check_enabled FROM bookmarks WHERE visibility='public' OR check_enabled=1 LIMIT 1000"),
     env.DB.prepare('SELECT origin,mime,checked_at FROM favicon_cache'),
@@ -218,13 +241,14 @@ export async function updateIndicators(env,stamp=Math.floor(Date.now()/1000),req
     const url=targetURL(row.url);
     if(!url)continue;
     if(row.visibility==='public')publicOrigins.add(url.origin);
-    if(row.check_enabled){
+    if(!refreshCached&&row.check_enabled){
       const saved=health.get(row.id), last=saved?.target===url.href?saved.checked_at:0;
       if(last+15*60<=stamp)jobs.push({id:row.id,url,stamp:last});
     }
   }
   const iconJobs=[...publicOrigins].filter(origin=>{
-    const hit=icons.get(origin);return !hit||hit.checked_at+(hit.mime?ICON_TTL:NEGATIVE_TTL)<=stamp;
+    const hit=icons.get(origin);
+    return refreshCached?!!hit?.mime&&hit.checked_at+ICON_TTL<=stamp:!hit||!hit.mime&&hit.checked_at+NEGATIVE_TTL<=stamp;
   }).sort((a,b)=>(icons.get(a)?.checked_at??0)-(icons.get(b)?.checked_at??0)).slice(0,MAX_ICONS_PER_RUN);
   jobs.sort((a,b)=>a.stamp-b.stamp);
   // Include the two DNS calls and every redirect in the Free-plan fetch budget.
@@ -238,11 +262,10 @@ export async function updateIndicators(env,stamp=Math.floor(Date.now()/1000),req
   });
   for(const origin of iconJobs)work.push(async()=>{
     const icon=await fetchIcon(origin,request,publicDNS,requestLimit);
-    stores.push(env.DB.prepare(`INSERT INTO favicon_cache(origin,mime,bytes,checked_at) VALUES(?,?,?,?)
-      ON CONFLICT(origin) DO UPDATE SET mime=excluded.mime,bytes=excluded.bytes,checked_at=excluded.checked_at WHERE excluded.checked_at>=favicon_cache.checked_at`).bind(origin,icon?.mime??null,icon?.bytes?.buffer??null,stamp));
+    stores.push(faviconWrite(env.DB,origin,icon,stamp));
   });
   // Leave two connection slots for D1. Each job can use two simultaneous DNS exchanges.
   for(let i=0;i<work.length;i+=2)await Promise.all(work.slice(i,i+2).map(run=>run()));
-  for(const icon of cache)if(!publicOrigins.has(icon.origin))stores.push(env.DB.prepare('DELETE FROM favicon_cache WHERE origin=? AND checked_at<=?').bind(icon.origin,stamp));
+  if(!refreshCached)for(const icon of cache)if(!publicOrigins.has(icon.origin))stores.push(env.DB.prepare('DELETE FROM favicon_cache WHERE origin=? AND checked_at<=?').bind(icon.origin,stamp));
   if(stores.length)await env.DB.batch(stores.slice(0,36));
 }

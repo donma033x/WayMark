@@ -70,6 +70,9 @@ const fold=v=>v.normalize('NFKC').toLowerCase();
 const collator = new Intl.Collator('zh-CN',{numeric:true});
 const state={items:[],auth:false,viewer:false,view:'all',group:null,tag:null,error:'',loaded:false,sso:false,ssoLabel:'SSO 登录',passwordEnabled:false};
 let editing=null, version=0;
+const iconVersions=new Map();
+const refreshIconButton=$('#refresh-icon'), iconRefreshResult=$('#icon-refresh-result');
+const iconRefreshHint='重新抓取已保存的公开网址图标。同一主站的书签共用图标。';
 let broadcast;
 try { broadcast = new BroadcastChannel('waymark-auth'); } catch {}
 async function api(path,opts={}) {
@@ -110,7 +113,8 @@ function card(item){
   if(item.favicon){
     const image=el('img','favicon');image.loading='lazy';image.alt='';image.width=24;image.height=24;
     image.addEventListener('load',()=>{badge.replaceChildren(image);image.classList.add("ready");},{once:true});
-    image.src=item.favicon;badge.append(image);
+    const version=iconVersions.get(new URL(item.url).origin);
+    image.src=version?`${item.favicon}?v=${version}`:item.favicon;badge.append(image);
   }
   const title=el('div','card-title'), h=el('h3');
   const url=new URL(chosenAddress(item));
@@ -266,12 +270,15 @@ loginForm.addEventListener('submit',async e=>{
   try{await api('login'+location.search,{method:'POST',body:{password:loginForm.elements.password.value}});loginDialog.close();await load();broadcast?.postMessage('changed');say('已登录。');}
   catch(e){error(loginForm,e.message);loginForm.elements.password.select();}finally{submit.disabled=false;}
 });
-function visibilityHint(){const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'所有访客都能看到这条书签。':'仅管理者及获该分组授权的用户可见。';}
+function visibilityHint(){
+  const isPublic=editForm.elements.visibility.value==='public';$('#visibility-hint').textContent=isPublic?'所有访客都能看到这条书签。':'仅管理者及获该分组授权的用户可见。';
+  $('#icon-tools').hidden=!editing?.faviconRefreshable||!isPublic||editForm.elements.url.value.trim()!==editing.url;
+}
 function openEditor(item){
   if(!state.auth)return;
   editing=item??null;error(editForm);editForm.reset();
   $('#edit-title').textContent=editing?'编辑书签':'添加书签';
-  remove.hidden=!editing;
+  remove.hidden=!editing;iconRefreshResult.textContent=iconRefreshHint;
   $('#group-options').replaceChildren(...[...countGroups(state.items).keys()].sort(collator.compare).map(v=>{const o=el('option');o.value=v;return o;}));
   for(const [k,v] of Object.entries({title:item?.title??'',url:item?.url??'',description:item?.description??'',group:item?.group??state.group??'',tags:item?.tags.join(', ')??'',visibility:item?.visibility??'private'}))editForm.elements[k].value=v;
   editForm.elements.pinned.checked=!!item?.pinned;editForm.elements.statusEnabled.checked=!!item?.statusEnabled;editForm.elements.size.value=item?.size||'normal';editForm.elements.note.value=item?.note||'';
@@ -279,7 +286,24 @@ function openEditor(item){
   editForm.querySelector('details').open=!!(item?.note||item?.alternates?.length);
   visibilityHint();editDialog.showModal();
 }
-add.addEventListener('click',()=>openEditor());editForm.elements.visibility.addEventListener('change',visibilityHint);
+add.addEventListener('click',()=>openEditor());editForm.elements.visibility.addEventListener('change',visibilityHint);editForm.elements.url.addEventListener('input',visibilityHint);
+refreshIconButton.addEventListener('click',async()=>{
+  const item=editing;
+  if(!state.auth||!item?.faviconRefreshable||$('#icon-tools').hidden)return;
+  refreshIconButton.disabled=true;error(editForm);iconRefreshResult.textContent='正在抓取图标…';
+  try{
+    const result=await api(`favicon/${item.id}`,{method:'POST'});
+    if(result.status==='updated'){
+      iconVersions.set(new URL(item.url).origin,result.version);await load();
+    }
+    const message={updated:'已刷新图标。',unchanged:'图标没有变化。',retained:'这次没抓到，已保留原图标。',missing:'没有抓到可用图标，将继续显示首字母。'}[result.status];
+    if(editDialog.open&&editing===item)iconRefreshResult.textContent=message||iconRefreshHint;
+    else if(message)say(message);
+  }catch(e){
+    if(editing===item&&editDialog.open)iconRefreshResult.textContent=iconRefreshHint;
+    await handleEditError(e);
+  }finally{refreshIconButton.disabled=false;}
+});
 async function handleEditError(e){if(e.status===401){clearPrivate();await load();say('登录已过期。请重新登录。');}else error(editForm,e.message);}
 editForm.addEventListener('submit',async e=>{
   e.preventDefault();error(editForm);

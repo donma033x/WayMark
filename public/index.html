@@ -89,6 +89,7 @@
     <label>标签 <small>选填，用逗号分隔</small><input name="tags" maxlength="260" placeholder="例如：工作, 文档"></label>
     <div class="field-row"><label>卡片尺寸<select name="size"><option value="compact">紧凑</option><option value="normal">标准</option><option value="featured">宽卡</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">置顶</label></div>
     <label class="check"><input type="checkbox" class="motion-switch" role="switch" name="statusEnabled">检查主地址是否在线</label><p class="hint">默认关闭。开启后，服务器定时对公网 HTTPS 主地址发送不含查询参数的 HEAD 请求；不检查内网或备用地址。</p>
+    <div id="icon-tools" class="tool-section" hidden><button id="refresh-icon" class="button quiet" type="button">刷新图标</button><p id="icon-refresh-result" class="hint" role="status">重新抓取已保存的公开网址图标。同一主站的书签共用图标。</p></div>
     <details class="advanced"><summary>私密备注与备用网址</summary>
       <label>仅登录后显示的备注<textarea name="note" maxlength="1200" rows="3" placeholder="例如：这个服务只在家里用。不填写密码。"></textarea></label>
       <p class="hint">所有备用网址仅登录后可见。不探测局域网，不代理请求。</p>
