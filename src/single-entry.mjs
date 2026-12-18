@@ -13,4 +13,4 @@ function staticAssets(request){
   if(tags.includes('*')||tags.includes(etag))return new Response(null,{status:304,headers});
   return new Response(request.method==='HEAD'?null:binary?Uint8Array.from(atob(body),c=>c.charCodeAt(0)):body,{headers});
 }
-export default {fetch(request,env){return worker.fetch(request,{...env,ASSETS:{fetch:staticAssets}});}};
+export default {scheduled:worker.scheduled,fetch(request,env){return worker.fetch(request,{...env,ASSETS:{fetch:staticAssets}});}};

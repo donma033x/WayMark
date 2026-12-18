@@ -27,3 +27,25 @@ test('upgrading a pre-settings database preserves bookmarks, sessions, and exist
     assert.ok(exists('sessions','digest','existing-session'));
   }finally{db.close();}
 });
+
+test('additive feature migrations preserve populated bookmarks, settings, old sessions and SSO verification',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    const names=(await readdir(migrations)).sort();
+    for(const name of names.filter(n=>n<'0007'))db.exec(await sql(name));
+    db.exec(`UPDATE bookmarks SET private_note='Fixture note',visibility='private' WHERE id='seed-github';
+      UPDATE runtime_settings SET revision=2,oidc_generation=3,overrides='{"OIDC_LABEL":"Fixture SSO"}';
+      INSERT INTO sessions VALUES ('previous-session',2000000000);
+      INSERT INTO oidc_verified_origins VALUES ('existing-origin',1800000000);`);
+    const changes=['bookmarks','runtime_settings','sessions','oidc_verified_origins'];
+    const before=changes.map(table=>db.prepare(`SELECT * FROM ${table}`).all());
+    for(const name of names.filter(n=>n>='0007'))db.exec(await sql(name));
+    for(const [i,table] of changes.entries()){
+      const rows=db.prepare(`SELECT * FROM ${table}`).all();assert.equal(rows.length,before[i].length);
+      before[i].forEach((old,j)=>assert.ok(Object.entries(old).every(([key,value])=>rows[j][key]===value)));
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM bookmarks WHERE check_enabled=1').get().n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM read_later').get().n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM group_grants').get().n,0);
+  }finally{db.close();}
+});

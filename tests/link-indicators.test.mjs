@@ -1,0 +1,102 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {chromium} from '@playwright/test';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {checkLink,fetchIcon,publicDNS,publicIPv4,rasterType,targetURL,updateIndicators} from '../src/link-indicators.mjs';
+const png=await readFile('public/pwa-192.png');
+const image=()=>new Response(png,{headers:{'content-type':'image/png'}});
+function fakeNetwork(events){
+  return async(input,options)=>{
+    const url=new URL(input);
+    events.push({url:url.href,method:options.method,redirect:options.redirect});
+    assert.equal(options.redirect,'manual');
+    if(url.hostname==='cloudflare-dns.com'){
+      const rr=url.searchParams.get('type');
+      const host=url.searchParams.get('name');
+      return Response.json({Status:0,Answer:rr==='A'?[{type:1,data:host==='blocked.demo.site'?'192.168.1.4':'93.184.216.34'}]:[]});
+    }
+    assert.equal(options.headers,undefined);
+    if(url.pathname==='/favicon.ico')return image();
+    if(options.method==='HEAD'&&url.hostname==='down.demo.site')return new Response(null,{status:503});
+    if(options.method==='HEAD'&&url.hostname==='ok.demo.site')return new Response(null,{status:302,headers:{Location:'https://other.site/redirected'}});
+    return new Response(null,{status:404});
+  };
+}
+
+test('targets, DNS checks, favicon formats and reachability classifications are bounded',async()=>{
+  for(const raw of ['http://ok.demo.site/','https://localhost/','https://10.0.0.1/','https://10.1/','https://[::1]/','https://host.local/','https://username:password@ok.demo.site/','https://ok.demo.site:3000/'])assert.equal(targetURL(raw),null);
+  assert.equal(targetURL('https://ok.demo.site/health?token=excluded#fragment').href,'https://ok.demo.site/health');
+  for(const ip of ['127.1.2.3','192.168.0.1','172.31.255.255','100.64.0.10','198.19.1.2','169.254.169.254','224.0.0.1','1.1.1.300'])assert.equal(publicIPv4(ip),false);
+  assert.equal(publicIPv4('93.184.216.34'),true);
+  const events=[], request=fakeNetwork(events);
+  assert.equal(await publicDNS('blocked.demo.site',request),false);
+  assert.equal(await checkLink(targetURL('https://blocked.demo.site/health'),request),'unknown');
+  assert.equal(await checkLink(targetURL('https://ok.demo.site/health?token=excluded'),request),'up');
+  assert.equal(await checkLink(targetURL('https://down.demo.site/'),request),'down');
+  assert.equal(await checkLink(targetURL('https://ok.demo.site/'),async()=>new Response(null,{status:405}),async()=>true),'unknown');
+  assert.equal(events.some(x=>/token=|other\.site|https:\/\/blocked\.demo\.site/.test(x.url)),false);
+  assert.equal(rasterType(new TextEncoder().encode('<svg></svg>')),null);
+  assert.equal((await fetchIcon('https://ok.demo.site',request)).mime,'image/png');
+  assert.equal(await fetchIcon('https://ok.demo.site',async()=>new Response(png,{headers:{'content-length':'35000','content-type':'image/png'}}),async()=>true),null);
+});
+
+test('D1 stores cron output once per origin, guest serves cached icon and status, mobile and desktop render it',async()=>{
+  const password='test-only-long-password', salt='00000000000000000000000000000000';
+  const verifier=`${salt}.${createHash('sha256').update(`${salt}:${password}`).digest('hex')}`;
+  const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'waymark',modules:true,scriptPath:'dist/waymark-single-file.js',compatibilityDate:'2026-12-18',bindings:{ADMIN_VERIFIER:verifier},d1Databases:{DB:'waymark-local-link-indicators'}}]}));
+  const browser=await chromium.launch();
+  try{
+    const db=await mf.getD1Database('DB');
+    const source=(await readFile('dist/waymark-d1.sql','utf8')).replace(/^[\t ]*--.*$/gm,'');
+    // Miniflare's console exec is line-based. Use preparing individual statements, with the trigger atomic.
+    const sqls=source.replace(/CREATE TRIGGER[\s\S]+?END;/g,match=>match.replaceAll(';','\x01')+';').split(';').map(x=>x.replaceAll('\x01',';').trim()).filter(Boolean);
+    await db.batch(sqls.map(x=>db.prepare(x)));
+    await db.prepare('DELETE FROM bookmarks').run();
+    const options={title:'Fixture status up',description:'Test link',group:'Indicator fixtures',tags:[],visibility:'public',pinned:false,statusEnabled:true};
+    const login=await mf.dispatchFetch('http://localhost/api/login',{method:'POST',headers:{origin:'http://localhost','content-type':'application/json'},body:JSON.stringify({password})});
+    assert.equal(login.status,200,await login.clone().text());
+    const cookie=login.headers.get('set-cookie').split(';')[0];
+    const create=async body=>{
+      const result=await mf.dispatchFetch('http://localhost/api/bookmarks',{method:'POST',headers:{origin:'http://localhost','content-type':'application/json',cookie},body:JSON.stringify(body)});
+      return {status:result.status,...await result.json()};
+    };
+    const a=await create({...options,url:'https://ok.demo.site/health?token=removed'});assert.equal(a.status,201,JSON.stringify(a));
+    const duplicate=await create({...options,title:'Same origin',url:'https://ok.demo.site/other',statusEnabled:false});assert.equal(duplicate.status,201);
+    const down=await create({...options,title:'Fixture status down',url:'https://down.demo.site/' });assert.equal(down.status,201);
+    const privateItem=await create({...options,title:'Private only',url:'https://private.demo.site/',visibility:'private',statusEnabled:false});assert.equal(privateItem.status,201);
+    assert.equal((await create({...options,url:'https://127.0.0.1/health'})).status,422);
+    const now=Math.floor(Date.now()/1000), events=[];
+    await updateIndicators({DB:db},now,fakeNetwork(events));
+    assert.equal(events.filter(x=>x.url==='https://ok.demo.site/favicon.ico').length,1);
+    assert.ok(!events.some(x=>x.url.includes('private.demo.site')||x.url.includes('token=')));
+    const checked=events.length;
+    await updateIndicators({DB:db},now+60,fakeNetwork(events));assert.equal(events.length,checked);
+    const status=await (await mf.dispatchFetch('http://localhost/api/bookmarks')).json();
+    assert.equal(status.bookmarks.length,3);assert.equal(status.bookmarks.find(b=>b.id===a.id).status,'up');assert.equal(status.bookmarks.find(b=>b.id===down.id).status,'down');
+    assert.equal(status.bookmarks.find(b=>b.id===duplicate.id).status,undefined);
+    const asset=await mf.dispatchFetch('http://localhost'+status.bookmarks.find(b=>b.id===a.id).favicon);assert.equal(asset.status,200,await asset.clone().text());
+    assert.deepEqual(Buffer.from(await asset.arrayBuffer()),png);
+    assert.equal((await mf.dispatchFetch('http://localhost/api/favicon/'+privateItem.id)).status,404);
+    for(const width of [1360,390]){
+      const page=await browser.newPage({viewport:{width,height:850},isMobile:width===390,hasTouch:width===390});
+      const base=(await mf.ready).origin;
+      page.setDefaultTimeout(5000);await page.goto(base,{waitUntil:'domcontentloaded',timeout:6000});await page.locator(`[data-id="${a.id}"] img.favicon.ready`).waitFor();
+      await page.getByText('在线',{exact:true}).waitFor();await page.getByText('无法访问',{exact:true}).waitFor();
+      assert.equal(await page.locator(`[data-id="${a.id}"] img.favicon.ready`).evaluate(el=>el.naturalWidth),192);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      if(process.env.WAYMARK_SHOTS)await page.screenshot({path:`${process.env.WAYMARK_SHOTS}/link-indicators-${width}.png`});
+      if(width===390){
+        await page.locator('#login-toggle').click();await page.locator('#login-form [name=password]').fill(password);await page.locator('#password-submit').click();
+        await page.getByRole('button',{name:'编辑 Fixture status down'}).click();
+        const toggle=page.getByRole('switch',{name:'检查主地址是否在线'});assert.ok(await toggle.isChecked());await toggle.uncheck();
+        await page.getByRole('button',{name:'保存书签'}).click();await page.getByText('已保存修改。').waitFor();
+        assert.equal(await page.getByText('无法访问',{exact:true}).count(),0);
+      }
+      await page.close();
+    }
+    await db.prepare('UPDATE bookmarks SET visibility=? WHERE id=?').bind('private',a.id).run();
+    assert.equal((await mf.dispatchFetch('http://localhost/api/favicon/'+a.id)).status,404);
+  }finally{await browser.close();await mf.dispose();}
+});

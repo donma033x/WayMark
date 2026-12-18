@@ -107,6 +107,11 @@ function card(item){
   const badge=el('span','badge',Array.from(item.title)[0]?.toLocaleUpperCase() || '·');
   badge.setAttribute('aria-hidden','true');
   badge.dataset.color=String([...item.title].reduce((n,c)=>n+c.codePointAt(0),0)%5);
+  if(item.favicon){
+    const image=el('img','favicon');image.loading='lazy';image.alt='';image.width=24;image.height=24;
+    image.addEventListener('load',()=>{badge.replaceChildren(image);image.classList.add("ready");},{once:true});
+    image.src=item.favicon;badge.append(image);
+  }
   const title=el('div','card-title'), h=el('h3');
   const url=new URL(chosenAddress(item));
   const a=el('a','',item.title);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';a.title=item.title;
@@ -130,6 +135,11 @@ function card(item){
   if(state.auth&&item.note){const note=el('p','private-note',item.note);note.title=item.note;box.append(note);}
   const meta=el('div','card-tail');
   if(item.visibility==='private'){const m=el('span','marker locked');m.append(icon('lock',10),document.createTextNode('私密'));meta.append(m);}
+  if(item.status){
+    const title={up:'在线',down:'无法访问',unknown:'待确认'}[item.status];
+    const status=el('span','marker service-mark',title);status.dataset.status=item.status;
+    status.prepend(el('span','service-dot'));meta.append(status);
+  }
   if(item.pinned){const m=el('span','marker locked');m.append(icon('star',10),document.createTextNode('置顶'));meta.append(m);}
   for(const tag of item.tags.slice(0,4)){meta.append(el('span','marker',`#${tag}`));}
   if(meta.children.length)box.append(meta);
@@ -264,7 +274,7 @@ function openEditor(item){
   remove.hidden=!editing;
   $('#group-options').replaceChildren(...[...countGroups(state.items).keys()].sort(collator.compare).map(v=>{const o=el('option');o.value=v;return o;}));
   for(const [k,v] of Object.entries({title:item?.title??'',url:item?.url??'',description:item?.description??'',group:item?.group??state.group??'',tags:item?.tags.join(', ')??'',visibility:item?.visibility??'private'}))editForm.elements[k].value=v;
-  editForm.elements.pinned.checked=!!item?.pinned;editForm.elements.size.value=item?.size||'normal';editForm.elements.note.value=item?.note||'';
+  editForm.elements.pinned.checked=!!item?.pinned;editForm.elements.statusEnabled.checked=!!item?.statusEnabled;editForm.elements.size.value=item?.size||'normal';editForm.elements.note.value=item?.note||'';
   for(const alt of item?.alternates||[]){editForm.elements[`alt-${alt.mode}-label`].value=alt.label;editForm.elements[`alt-${alt.mode}-url`].value=alt.url;}
   editForm.querySelector('details').open=!!(item?.note||item?.alternates?.length);
   visibilityHint();editDialog.showModal();
@@ -274,7 +284,7 @@ async function handleEditError(e){if(e.status===401){clearPrivate();await load()
 editForm.addEventListener('submit',async e=>{
   e.preventDefault();error(editForm);
   const fields=editForm.elements;const body={...Object.fromEntries(['title','url','description','group','visibility'].map(k=>[k,fields[k].value])),tags:fields.tags.value.split(/[,，]/u).map(t=>t.trim()).filter(Boolean),pinned:fields.pinned.checked};
-  body.size=fields.size.value;body.note=fields.note.value;
+  body.statusEnabled=fields.statusEnabled.checked;body.size=fields.size.value;body.note=fields.note.value;
   body.alternates=Object.entries(networkNames).flatMap(([mode,label])=>{const url=fields[`alt-${mode}-url`].value.trim();const name=fields[`alt-${mode}-label`].value.trim();return url?[{mode,label:name||label,url}]:[];});
   if(body.visibility==='public'&&editing?.visibility!=='public'&&!confirm('这条书签的名称、网址、简介、分组和标签将对所有访客可见。继续公开？'))return;
   const id=editing?.id, submit=editForm.querySelector('[type=submit]');submit.disabled=true;remove.disabled=true;

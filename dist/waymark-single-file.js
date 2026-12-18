@@ -48,6 +48,144 @@ SOFTWARE.
 
 */
 
+// src/link-indicators.mjs
+function targetURL(raw) {
+  try {
+    let url = new URL(raw), h = url.hostname;
+    return url.protocol !== "https:" || url.port || url.username || url.password || h.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(h) || /\.(?:local|localhost|lan|internal|intranet|home|corp|test|invalid|example|onion|arpa|ts\.net)$/u.test(h) ? null : (url.search = "", url.hash = "", url);
+  } catch {
+    return null;
+  }
+}
+function publicIPv4(text) {
+  let [a, b, c, d] = String(text).split(".").map(Number);
+  return !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(text) || [a, b, c, d].some((x) => x > 255) ? !1 : ![0, 10, 127].includes(a) && a < 224 && !(a === 100 && b >= 64 && b <= 127) && !(a === 169 && b === 254) && !(a === 172 && b >= 16 && b <= 31) && !(a === 192 && (b === 168 || b === 0 && [0, 2].includes(c) || b === 88 && c === 99)) && !(a === 198 && ([18, 19].includes(b) || b === 51 && c === 100)) && !(a === 203 && b === 0 && c === 113);
+}
+function publicIPv6(ip) {
+  return /^[23][0-9a-f]{3}:/i.test(ip) && !/^2001:(?:0*:|db8:)|^2002:|^3fff:/i.test(ip);
+}
+async function bounded(response, max) {
+  if (!response.body) return null;
+  if (Number(response.headers.get("content-length")) > max)
+    return await response.body.cancel(), null;
+  let reader = response.body.getReader(), chunks = [], size = 0;
+  for (; ; ) {
+    let { done, value } = await reader.read();
+    if (done) break;
+    if (size += value.byteLength, size > max)
+      return await reader.cancel(), null;
+    chunks.push(value);
+  }
+  let bytes = new Uint8Array(size), offset = 0;
+  for (let chunk of chunks)
+    bytes.set(chunk, offset), offset += chunk.byteLength;
+  return bytes;
+}
+async function publicDNS(host, request = fetch) {
+  let attempts = await Promise.all(["A", "AAAA"].map(async (type, i) => {
+    let url = new URL("https://cloudflare-dns.com/dns-query");
+    url.searchParams.set("name", host), url.searchParams.set("type", type);
+    let r = await request(url, { headers: { accept: "application/dns-json" }, redirect: "manual", signal: AbortSignal.timeout(2200) });
+    if (!r.ok) throw Error("DNS unavailable");
+    let bytes = await bounded(r, 12e3);
+    if (!bytes) throw Error("DNS response unavailable");
+    let data = JSON.parse(new TextDecoder().decode(bytes));
+    if (data.Status !== 0 || data.TC === !0) return null;
+    let rrType = i ? 28 : 1;
+    return (data.Answer ?? []).filter((x) => x.type === rrType).map((x) => x.data);
+  })), [a, aaaa] = attempts;
+  return !!a && !!aaaa && a.length + aaaa.length > 0 && a.every(publicIPv4) && aaaa.every(publicIPv6);
+}
+function fetchExternal(url, request, method, signal) {
+  return request(url, { method, redirect: "manual", signal });
+}
+async function checkLink(target, request = fetch, dns = publicDNS) {
+  try {
+    if (!await dns(target.hostname, request)) return "unknown";
+  } catch {
+    return "unknown";
+  }
+  try {
+    let response = await fetchExternal(target, request, "HEAD", AbortSignal.timeout(3500));
+    return await response.body?.cancel(), response.status === 405 || response.status === 501 ? "unknown" : response.status < 400 || [401, 403].includes(response.status) ? "up" : response.status === 429 ? "unknown" : "down";
+  } catch {
+    return "down";
+  }
+}
+var starts = (bytes, ...values) => values.every((n, i) => bytes[i] === n);
+function rasterType(bytes) {
+  return bytes?.length ? starts(bytes, 137, 80, 78, 71, 13, 10, 26, 10) ? "image/png" : starts(bytes, 0, 0, 1, 0) ? "image/vnd.microsoft.icon" : starts(bytes, 255, 216, 255) ? "image/jpeg" : starts(bytes, 71, 73, 70, 56) ? "image/gif" : starts(bytes, 82, 73, 70, 70) && starts(bytes.subarray(8), 87, 69, 66, 80) ? "image/webp" : null : null;
+}
+async function fetchIcon(origin, request = fetch, dns = publicDNS) {
+  try {
+    let start = new URL(origin);
+    if (!await dns(start.hostname, request)) return null;
+    let signal = AbortSignal.timeout(5500), getIcon = async (url) => {
+      let r = await fetchExternal(url, request, "GET", signal);
+      if (!r.ok || !(r.headers.get("content-type") || "").match(/^(?:image\/(?:png|x-png|x-icon|vnd\.microsoft\.icon|jpeg|gif|webp)|application\/octet-stream)(?:;|$)/i))
+        return await r.body?.cancel(), null;
+      let bytes = await bounded(r, 32768), mime = rasterType(bytes);
+      return mime ? { bytes, mime } : null;
+    }, direct = await getIcon(new URL("/favicon.ico", start));
+    if (direct) return direct;
+    let page = await fetchExternal(start, request, "GET", signal);
+    if (!page.ok || !(page.headers.get("content-type") || "").startsWith("text/html"))
+      return await page.body?.cancel(), null;
+    let reader = page.body?.getReader();
+    if (!reader) return null;
+    let decoder2 = new TextDecoder(), html = "", size = 0;
+    for (; ; ) {
+      let { done, value } = await reader.read();
+      if (done) break;
+      let slice = value.subarray(0, 32768 - size);
+      if (size += slice.length, html += decoder2.decode(slice, { stream: !0 }), size >= 32768 || /<\/head\s*>/i.test(html)) {
+        await reader.cancel();
+        break;
+      }
+    }
+    let href;
+    if (await new HTMLRewriter().on("link[rel][href]", { element(e) {
+      !href && e.getAttribute("rel")?.toLowerCase().split(/\s+/).includes("icon") && (href = e.getAttribute("href"));
+    } }).transform(new Response(html, { headers: { "content-type": "text/html" } })).arrayBuffer(), !href) return null;
+    let icon = new URL(href, start);
+    return icon.origin !== start.origin || icon.username || icon.password || icon.pathname === "/favicon.ico" ? null : (icon.hash = "", await getIcon(icon));
+  } catch {
+    return null;
+  }
+}
+async function updateIndicators(env, stamp = Math.floor(Date.now() / 1e3), request = fetch) {
+  let [{ results: links }, { results: cache2 }, { results: checks }] = await env.DB.batch([
+    env.DB.prepare("SELECT id,url,visibility,check_enabled FROM bookmarks WHERE visibility='public' OR check_enabled=1 LIMIT 1000"),
+    env.DB.prepare("SELECT origin,mime,checked_at FROM favicon_cache"),
+    env.DB.prepare("SELECT bookmark_id,target,checked_at FROM bookmark_health")
+  ]), icons = new Map(cache2.map((x) => [x.origin, x])), health = new Map(checks.map((x) => [x.bookmark_id, x])), publicOrigins = /* @__PURE__ */ new Set(), jobs = [];
+  for (let row of links) {
+    let url = targetURL(row.url);
+    if (url && (row.visibility === "public" && publicOrigins.add(url.origin), row.check_enabled)) {
+      let saved = health.get(row.id), last = saved?.target === url.href ? saved.checked_at : 0;
+      last + 900 <= stamp && jobs.push({ id: row.id, url, stamp: last });
+    }
+  }
+  let iconJobs = [...publicOrigins].filter((origin) => {
+    let hit = icons.get(origin);
+    return !hit || hit.checked_at + (hit.mime ? 1209600 : 172800) <= stamp;
+  }).sort((a, b) => (icons.get(a)?.checked_at ?? 0) - (icons.get(b)?.checked_at ?? 0)).slice(0, 3);
+  jobs.sort((a, b) => a.stamp - b.stamp);
+  let stores = [], work = jobs.slice(0, 9).map((job) => async () => {
+    let result = await checkLink(job.url, request);
+    stores.push(env.DB.prepare(`INSERT INTO bookmark_health(bookmark_id,target,status,checked_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND check_enabled=1)
+      ON CONFLICT(bookmark_id) DO UPDATE SET target=excluded.target,status=excluded.status,checked_at=excluded.checked_at WHERE excluded.checked_at>=bookmark_health.checked_at`).bind(job.id, job.url.href, result, stamp, job.id));
+  });
+  for (let origin of iconJobs) work.push(async () => {
+    let icon = await fetchIcon(origin, request);
+    stores.push(env.DB.prepare(`INSERT INTO favicon_cache(origin,mime,bytes,checked_at) VALUES(?,?,?,?)
+      ON CONFLICT(origin) DO UPDATE SET mime=excluded.mime,bytes=excluded.bytes,checked_at=excluded.checked_at WHERE excluded.checked_at>=favicon_cache.checked_at`).bind(origin, icon?.mime ?? null, icon?.bytes?.buffer ?? null, stamp));
+  });
+  for (let i = 0; i < work.length; i += 2) await Promise.all(work.slice(i, i + 2).map((run) => run()));
+  for (let icon of cache2) publicOrigins.has(icon.origin) || stores.push(env.DB.prepare("DELETE FROM favicon_cache WHERE origin=? AND checked_at<=?").bind(icon.origin, stamp));
+  stores.length && await env.DB.batch(stores.slice(0, 36));
+}
+
 // src/access.mjs
 var validClaim = (value) => typeof value == "string" && value.length > 0 && value.length <= 255 && value.trim() === value && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value);
 function claimsList(value, limit = 100) {
@@ -1328,6 +1466,9 @@ function parseURL(input) {
   let raw = field(input, "\u94FE\u63A5", 2e3, !0), parsed = URL.canParse(raw) ? new URL(raw) : null;
   return (!/^https?:\/\//i.test(raw) || !parsed || !["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.href.length > 2e3) && fail(422, "\u8BF7\u8F93\u5165\u5B8C\u6574\u7684 HTTP \u6216 HTTPS \u5730\u5740\uFF0C\u4E0D\u8981\u5728\u5730\u5740\u4E2D\u586B\u5199\u8D26\u53F7\u6216\u5BC6\u7801\u3002"), parsed.href;
 }
+function checkSetting(body) {
+  return body.statusEnabled === void 0 ? null : (typeof body.statusEnabled != "boolean" && fail(422, "\u5728\u7EBF\u68C0\u67E5\u5F00\u5173\u65E0\u6548\u3002"), body.statusEnabled && !targetURL(body.url) && fail(422, "\u5728\u7EBF\u68C0\u67E5\u53EA\u652F\u6301\u4E0D\u7528\u81EA\u5B9A\u4E49\u7AEF\u53E3\u7684\u516C\u7F51 HTTPS \u57DF\u540D\u3002"), +body.statusEnabled);
+}
 var baseColumns = "id,title,url,description,group_name,tags_json,visibility,pinned,card_size", sort = "group_name COLLATE NOCASE,pinned DESC,display_order,title COLLATE NOCASE,id";
 function represent(row, owner = !1) {
   let data = { id: row.id, title: row.title, url: row.url, description: row.description, group: row.group_name, tags: JSON.parse(row.tags_json), visibility: row.visibility, pinned: !!row.pinned, size: row.card_size };
@@ -1448,9 +1589,17 @@ async function readLater(request, env, path) {
     return json({ id });
   fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u7A0D\u540E\u8BFB\u94FE\u63A5\u3002");
 }
+async function favicon(request, env, id) {
+  validId(id) || fail(404, "\u6CA1\u6709\u56FE\u6807\u3002");
+  let row = await env.DB.prepare("SELECT url FROM bookmarks WHERE id=? AND visibility='public'").bind(id).first(), url = targetURL(row?.url);
+  url || fail(404, "\u6CA1\u6709\u56FE\u6807\u3002");
+  let icon = await env.DB.prepare("SELECT mime,bytes FROM favicon_cache WHERE origin=? AND mime IS NOT NULL").bind(url.origin).first();
+  return icon?.bytes || fail(404, "\u6CA1\u6709\u56FE\u6807\u3002"), new Response(request.method === "HEAD" ? null : Uint8Array.from(icon.bytes), { headers: { ...security, "Content-Type": icon.mime, "Cache-Control": "private, max-age=86400", "Cross-Origin-Resource-Policy": "same-origin" } });
+}
 async function api(request, env, url, settings) {
   let { method } = request, path = url.pathname;
-  if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path === "/api/admin/group-access" && ["GET", "PUT"].includes(method)) return groupAccess(request, env, url);
+  if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin && fail(403, "\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002"), path.startsWith("/api/favicon/") && ["GET", "HEAD"].includes(method)) return favicon(request, env, path.slice(13));
+  if (path === "/api/admin/group-access" && ["GET", "PUT"].includes(method)) return groupAccess(request, env, url);
   if (path === "/api/read-later" || path.startsWith("/api/read-later/")) return readLater(request, env, path);
   if (path === "/api/admin/settings" && ["GET", "PUT"].includes(method)) return adminSettings(request, env, url, settings);
   if (path === "/api/login" && method === "POST") {
@@ -1466,9 +1615,20 @@ async function api(request, env, url, settings) {
     return digest2 && await env.DB.prepare("DELETE FROM sessions WHERE digest = ?").bind(digest2).run(), json({ authenticated: !1 }, 200, { "Set-Cookie": cookie("", 0) });
   }
   if (path === "/api/bookmarks" && method === "GET") {
-    let options = await loginOptions(env, url), owner = await authenticated(request, env, options), columns = owner ? `${baseColumns},private_note,alternate_json` : baseColumns, viewer = owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
+    let options = await loginOptions(env, url), owner = await authenticated(request, env, options), columns = `${baseColumns},check_enabled${owner ? ",private_note,alternate_json" : ""}`, viewer = owner ? null : await viewerSession(request, env, options), filter = owner ? "" : `WHERE visibility='public'${viewer ? ` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})` : ""}`, statement = env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
     viewer && (statement = statement.bind(await providerKey(options.sso), viewer.viewer_sub, viewer.viewer_groups));
-    let { results } = await statement.all(), bookmarks = results.map((row) => represent(row, owner)), headers = !owner && !viewer && (request.headers.get("Cookie") || "").includes(`${SESSION}=`) ? { "Set-Cookie": cookie("", 0) } : {};
+    let [{ results }, { results: cached }, { results: health }] = await env.DB.batch([
+      statement,
+      env.DB.prepare("SELECT origin FROM favicon_cache WHERE mime IS NOT NULL"),
+      env.DB.prepare("SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?").bind(epoch2() - 5400)
+    ]), icons = new Set(cached.map((x) => x.origin)), checks = new Map(health.map((x) => [x.bookmark_id, x])), bookmarks = results.map((row) => {
+      let out = represent(row, owner), link = targetURL(row.url);
+      if (row.visibility === "public" && link && icons.has(link.origin) && (out.favicon = `/api/favicon/${row.id}`), row.check_enabled && (owner || row.visibility === "public")) {
+        let health2 = checks.get(row.id);
+        out.status = health2?.target === link?.href ? health2?.status ?? "unknown" : "unknown", owner && (out.statusEnabled = !0);
+      }
+      return out;
+    }), headers = !owner && !viewer && (request.headers.get("Cookie") || "").includes(`${SESSION}=`) ? { "Set-Cookie": cookie("", 0) } : {};
     return json({ authenticated: owner, ...viewer ? { viewer: !0 } : {}, bookmarks, ssoAvailable: !!options.sso, ssoLabel: options.label, passwordEnabled: options.password }, 200, headers);
   }
   if (path === "/api/order" && method === "POST") return move(request, env);
@@ -1483,8 +1643,8 @@ async function api(request, env, url, settings) {
   }
   if (path === "/api/bookmarks" && method === "POST") {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
-    let values = validate(await readJSON(request)), id = crypto.randomUUID(), now2 = epoch2();
-    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks) < ${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES}`).bind(id, ...values, now2, now2, byteLen(values)).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u6216\u5B58\u50A8\u5BB9\u91CF\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), json({ id }, 201);
+    let body = await readJSON(request), values = validate(body), check = checkSetting(body) ?? 0, id = crypto.randomUUID(), now2 = epoch2();
+    return (await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${18})`).bind(id, ...values, now2, now2, check, byteLen(values), check).run()).meta.changes || fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002"), json({ id }, 201);
   }
   if (path.startsWith("/api/bookmarks/") && ["PUT", "DELETE"].includes(method)) {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
@@ -1492,8 +1652,8 @@ async function api(request, env, url, settings) {
     !uuid.test(id) && !seedId.test(id) && fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u4E66\u7B7E\u3002");
     let result;
     if (method === "PUT") {
-      let values = validate(await readJSON(request));
-      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES}`).bind(values[3], values[6], ...values, epoch2(), id, id, byteLen(values)).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u4E66\u7B7E\u5DF2\u8FBE\u5230\u5B58\u50A8\u5BB9\u91CF\u4E0A\u9650\u3002");
+      let body = await readJSON(request), values = validate(body), check = checkSetting(body);
+      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${18})`).bind(values[3], values[6], ...values, targetURL(values[1]) ? check : 0, epoch2(), id, id, byteLen(values), check).run(), !result.meta.changes && await env.DB.prepare("SELECT 1 FROM bookmarks WHERE id=?").bind(id).first() && fail(409, "\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002");
     } else
       result = await env.DB.prepare("DELETE FROM bookmarks WHERE id = ?").bind(id).run();
     return result.meta.changes || fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u4E66\u7B7E\u3002"), json({ id });
@@ -1501,6 +1661,9 @@ async function api(request, env, url, settings) {
   fail(404, "\u6CA1\u6709\u627E\u5230\u8FD9\u4E2A\u63A5\u53E3\u3002");
 }
 var worker_default = {
+  async scheduled(event, env) {
+    await updateIndicators(env, Math.floor(event.scheduledTime / 1e3));
+  },
   async fetch(request, env) {
     try {
       let url = new URL(request.url), oidcRoute = ["/auth/oidc/start", "/auth/oidc/callback"].includes(url.pathname), apiRoute = url.pathname === "/api" || url.pathname.startsWith("/api/");
@@ -1654,6 +1817,11 @@ function card(item){
   const badge=el('span','badge',Array.from(item.title)[0]?.toLocaleUpperCase() || '\xB7');
   badge.setAttribute('aria-hidden','true');
   badge.dataset.color=String([...item.title].reduce((n,c)=>n+c.codePointAt(0),0)%5);
+  if(item.favicon){
+    const image=el('img','favicon');image.loading='lazy';image.alt='';image.width=24;image.height=24;
+    image.addEventListener('load',()=>{badge.replaceChildren(image);image.classList.add("ready");},{once:true});
+    image.src=item.favicon;badge.append(image);
+  }
   const title=el('div','card-title'), h=el('h3');
   const url=new URL(chosenAddress(item));
   const a=el('a','',item.title);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';a.title=item.title;
@@ -1677,6 +1845,11 @@ function card(item){
   if(state.auth&&item.note){const note=el('p','private-note',item.note);note.title=item.note;box.append(note);}
   const meta=el('div','card-tail');
   if(item.visibility==='private'){const m=el('span','marker locked');m.append(icon('lock',10),document.createTextNode('\u79C1\u5BC6'));meta.append(m);}
+  if(item.status){
+    const title={up:'\u5728\u7EBF',down:'\u65E0\u6CD5\u8BBF\u95EE',unknown:'\u5F85\u786E\u8BA4'}[item.status];
+    const status=el('span','marker service-mark',title);status.dataset.status=item.status;
+    status.prepend(el('span','service-dot'));meta.append(status);
+  }
   if(item.pinned){const m=el('span','marker locked');m.append(icon('star',10),document.createTextNode('\u7F6E\u9876'));meta.append(m);}
   for(const tag of item.tags.slice(0,4)){meta.append(el('span','marker',\`#\${tag}\`));}
   if(meta.children.length)box.append(meta);
@@ -1811,7 +1984,7 @@ function openEditor(item){
   remove.hidden=!editing;
   $('#group-options').replaceChildren(...[...countGroups(state.items).keys()].sort(collator.compare).map(v=>{const o=el('option');o.value=v;return o;}));
   for(const [k,v] of Object.entries({title:item?.title??'',url:item?.url??'',description:item?.description??'',group:item?.group??state.group??'',tags:item?.tags.join(', ')??'',visibility:item?.visibility??'private'}))editForm.elements[k].value=v;
-  editForm.elements.pinned.checked=!!item?.pinned;editForm.elements.size.value=item?.size||'normal';editForm.elements.note.value=item?.note||'';
+  editForm.elements.pinned.checked=!!item?.pinned;editForm.elements.statusEnabled.checked=!!item?.statusEnabled;editForm.elements.size.value=item?.size||'normal';editForm.elements.note.value=item?.note||'';
   for(const alt of item?.alternates||[]){editForm.elements[\`alt-\${alt.mode}-label\`].value=alt.label;editForm.elements[\`alt-\${alt.mode}-url\`].value=alt.url;}
   editForm.querySelector('details').open=!!(item?.note||item?.alternates?.length);
   visibilityHint();editDialog.showModal();
@@ -1821,7 +1994,7 @@ async function handleEditError(e){if(e.status===401){clearPrivate();await load()
 editForm.addEventListener('submit',async e=>{
   e.preventDefault();error(editForm);
   const fields=editForm.elements;const body={...Object.fromEntries(['title','url','description','group','visibility'].map(k=>[k,fields[k].value])),tags:fields.tags.value.split(/[,\uFF0C]/u).map(t=>t.trim()).filter(Boolean),pinned:fields.pinned.checked};
-  body.size=fields.size.value;body.note=fields.note.value;
+  body.statusEnabled=fields.statusEnabled.checked;body.size=fields.size.value;body.note=fields.note.value;
   body.alternates=Object.entries(networkNames).flatMap(([mode,label])=>{const url=fields[\`alt-\${mode}-url\`].value.trim();const name=fields[\`alt-\${mode}-label\`].value.trim();return url?[{mode,label:name||label,url}]:[];});
   if(body.visibility==='public'&&editing?.visibility!=='public'&&!confirm('\u8FD9\u6761\u4E66\u7B7E\u7684\u540D\u79F0\u3001\u7F51\u5740\u3001\u7B80\u4ECB\u3001\u5206\u7EC4\u548C\u6807\u7B7E\u5C06\u5BF9\u6240\u6709\u8BBF\u5BA2\u53EF\u89C1\u3002\u7EE7\u7EED\u516C\u5F00\uFF1F'))return;
   const id=editing?.id, submit=editForm.querySelector('[type=submit]');submit.disabled=true;remove.disabled=true;
@@ -2090,7 +2263,7 @@ async function start(){
   await load();
 }
 start();
-`, "text/javascript; charset=utf-8", '"856d79ed87506c42b79e1b7995c370b39f179947becacfb4cae1bb8dfc77aa2f"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
+`, "text/javascript; charset=utf-8", '"984b68ac3a07de05723dda33e1f23b3b9a21547f215d90547afe753f26bc01b8"', !1], "/browser-bookmarks.js": [`export function decodeBookmarkFile(buffer){
   const bytes=new Uint8Array(buffer);
   const bom=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':null;
   const header=new TextDecoder('windows-1252').decode(bytes.subarray(0,4096));
@@ -2211,6 +2384,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
     <p class="hint visibility-hint" id="visibility-hint">\u9ED8\u8BA4\u4FDD\u5B58\u4E3A\u79C1\u5BC6\u3002</p>
     <label>\u6807\u7B7E <small>\u9009\u586B\uFF0C\u7528\u9017\u53F7\u5206\u9694</small><input name="tags" maxlength="260" placeholder="\u4F8B\u5982\uFF1A\u5DE5\u4F5C, \u6587\u6863"></label>
     <div class="field-row"><label>\u5361\u7247\u5C3A\u5BF8<select name="size"><option value="compact">\u7D27\u51D1</option><option value="normal">\u6807\u51C6</option><option value="featured">\u5BBD\u5361</option></select></label><label class="check pinned-field"><input type="checkbox" class="motion-switch" role="switch" name="pinned">\u7F6E\u9876</label></div>
+    <label class="check"><input type="checkbox" class="motion-switch" role="switch" name="statusEnabled">\u68C0\u67E5\u4E3B\u5730\u5740\u662F\u5426\u5728\u7EBF</label><p class="hint">\u9ED8\u8BA4\u5173\u95ED\u3002\u5F00\u542F\u540E\uFF0C\u670D\u52A1\u5668\u5B9A\u65F6\u5BF9\u516C\u7F51 HTTPS \u4E3B\u5730\u5740\u53D1\u9001\u4E0D\u542B\u67E5\u8BE2\u53C2\u6570\u7684 HEAD \u8BF7\u6C42\uFF1B\u4E0D\u68C0\u67E5\u5185\u7F51\u6216\u5907\u7528\u5730\u5740\u3002</p>
     <details class="advanced"><summary>\u79C1\u5BC6\u5907\u6CE8\u4E0E\u5907\u7528\u7F51\u5740</summary>
       <label>\u4EC5\u767B\u5F55\u540E\u663E\u793A\u7684\u5907\u6CE8<textarea name="note" maxlength="1200" rows="3" placeholder="\u4F8B\u5982\uFF1A\u8FD9\u4E2A\u670D\u52A1\u53EA\u5728\u5BB6\u91CC\u7528\u3002\u4E0D\u586B\u5199\u5BC6\u7801\u3002"></textarea></label>
       <p class="hint">\u6240\u6709\u5907\u7528\u7F51\u5740\u4EC5\u767B\u5F55\u540E\u53EF\u89C1\u3002\u4E0D\u63A2\u6D4B\u5C40\u57DF\u7F51\uFF0C\u4E0D\u4EE3\u7406\u8BF7\u6C42\u3002</p>
@@ -2272,7 +2446,7 @@ export function parseBrowserBookmarks(source,{group,visibility},doc=document){
 </div></dialog>
 <noscript><p class="empty">\u6B64\u9875\u9762\u9700\u8981 JavaScript \u624D\u80FD\u663E\u793A\u4E66\u7B7E\u3002</p></noscript>
 </body></html>
-`, "text/html; charset=utf-8", '"f1cb97f8212f0b6c54b3200bc41fd6427d62c3f2e5852a0afc24cd8f182b3b2e"', !1], "/install.js": [`const install=document.querySelector('#install-app');
+`, "text/html; charset=utf-8", '"836b5baf946aea99cf07538cef7036c952c6ba969f4744f75b10ef98f4a3eb2a"', !1], "/install.js": [`const install=document.querySelector('#install-app');
 const guide=document.querySelector('#install-dialog');
 const standalone=matchMedia('(display-mode: standalone)');
 let pending;
@@ -2427,8 +2601,15 @@ window.addEventListener('pagehide',clear);
 .inbox-link { min-width:0;overflow-wrap:anywhere }
 .inbox-row button { flex-shrink:0 }
 #group-access-form fieldset { min-width:0 }
-.inbox-form input { width:100%;min-width:0;font:inherit;padding:.75rem;border:1px solid var(--line);border-radius:.6rem;background:var(--surface);color:inherit }
-`, "text/css; charset=utf-8", '"71313f4c69f25a6ae4f0fc9117eae70e6945f0fd1c844fc7cf09647ca5b2ed48"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
+.inbox-form input { width:100%;min-width:0;font:inherit;padding:.75rem;border:1px solid var(--line);border-radius:.6rem;background:var(--paper);color:inherit }
+.badge .favicon { display:block;object-fit:contain;width:min(24px,70%);height:auto;aspect-ratio:1;border-radius:3px }
+.badge { position:relative }
+.badge .favicon:not(.ready) { position:absolute;inset:0;margin:auto;opacity:0 }
+.service-mark { display:inline-flex;align-items:center;gap:.3rem }
+.service-dot { width:.46rem;height:.46rem;border-radius:50%;background:currentColor;opacity:.65 }
+.service-mark[data-status=up] .service-dot { background:#27834c;opacity:1 }
+.service-mark[data-status=down] .service-dot { background:#bc4839;opacity:1 }
+`, "text/css; charset=utf-8", '"6d384c63cfd845452af54521e7114ed05ae4bcf5c811c0c39d19cc41ef42a4fc"', !1], "/themes/dawn-horizon.svg": [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 280" preserveAspectRatio="xMidYMid slice" fill="none">
 <defs>
  <pattern id="guide" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" stroke="#8d837b" stroke-opacity=".16" stroke-width="1"/></pattern>
  <linearGradient id="beam"><stop stop-color="#b96238" stop-opacity=".72"/><stop offset=".34" stop-color="#d47b54" stop-opacity=".08"/><stop offset=".66" stop-color="#d47b54" stop-opacity=".08"/><stop offset="1" stop-color="#c27753" stop-opacity=".68"/></linearGradient>
@@ -2521,7 +2702,7 @@ function staticAssets(request) {
   let [body, type, etag, binary] = waymark_embedded_assets_default[path], headers = { "Content-Type": type, "Cache-Control": "public, max-age=0, must-revalidate", ETag: etag }, tags = (request.headers.get("If-None-Match") || "").split(",").map((value) => value.trim().replace(/^W\//, ""));
   return tags.includes("*") || tags.includes(etag) ? new Response(null, { status: 304, headers }) : new Response(request.method === "HEAD" ? null : binary ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : body, { headers });
 }
-var single_entry_default = { fetch(request, env) {
+var single_entry_default = { scheduled: worker_default.scheduled, fetch(request, env) {
   return worker_default.fetch(request, { ...env, ASSETS: { fetch: staticAssets } });
 } };
 export {

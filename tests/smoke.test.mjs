@@ -348,6 +348,11 @@ test('Optional proof video: render the actual interactions on the running Worker
   const video=page.video();await ctx.close();await video.saveAs(join(path,'waymark-motion-proof.webm'));
 });
 
+async function browserSessionCookie(page){
+  const session=(await page.context().cookies()).find(x=>x.name==='__Host-waymark');
+  assert.ok(session);return `${session.name}=${session.value}`;
+}
+
 test('mobile: add-to-home-screen guidance, manifest and safe Chrome/Edge HTML import',async t=>{
   if(remote)return t.skip('Only local feature fixture');
   const css=await req('/manifest.webmanifest');assert.equal(css.status,200);assert.match(css.headers.get('content-type'),/manifest|json/);
@@ -357,7 +362,7 @@ test('mobile: add-to-home-screen guidance, manifest and safe Chrome/Edge HTML im
   await page.goto(base);await page.getByRole('button',{name:'添加到主屏幕'}).click();await page.getByText(/iPhone 或 iPad/).waitFor();
   if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'pwa-mobile.png')});
   await page.locator('#install-dialog .close').click();
-  const cookie=await login();await page.locator('#login-toggle').click();await page.locator('#login-form [name=password]').fill(pass);await page.locator('#password-submit').click();
+  await page.locator('#login-toggle').click();await page.locator('#login-form [name=password]').fill(pass);await page.locator('#password-submit').click();
   await page.getByRole('button',{name:'管理',exact:true}).click();
   const network=page.locator('#address-choice');assert.equal(await network.inputValue(),'auto');
   await page.locator('#browser-group').fill('浏览器导入测试');
@@ -368,6 +373,7 @@ test('mobile: add-to-home-screen guidance, manifest and safe Chrome/Edge HTML im
   assert.equal(requested,false);
   if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'browser-import-mobile.png')});
   await page.locator('#browser-commit').click();await page.getByText('已导入 1 条书签。').waitFor();
+  const cookie=await browserSessionCookie(page);
   const owner=(await (await req('/api/bookmarks',{cookie})).json()).bookmarks;
   const item=owner.find(x=>x.title==='Imported & safe');assert.equal(item.group,'浏览器导入测试');assert.equal(item.visibility,'private');
   assert.ok(!(await (await req('/api/bookmarks')).text()).includes('browser-import'));
@@ -384,7 +390,7 @@ test('read-later is independent and private, survives reload, and deletes in one
   await page.getByRole('link',{name:'qa-inbox.example'}).waitFor();
   assert.ok(await page.locator('#catalog').isHidden());
   if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,'read-later-mobile.png')});
-  const cookie=await login();
+  const cookie=await browserSessionCookie(page);
   assert.equal((await req('/api/read-later',{method:'POST',cookie,origin:'https://foreign.invalid',body:{url:'https://qa-inbox.example/test'}})).status,403);
   assert.equal((await req('/api/read-later',{method:'POST',cookie,body:{url:'javascript:void(0)'}})).status,422);
   assert.equal((await (await req('/api/read-later',{method:'POST',cookie,body:{url:'https://qa-inbox.example/test'}})).json()).already,true);

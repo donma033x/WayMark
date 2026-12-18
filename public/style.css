@@ -36,4 +36,11 @@
 .inbox-link { min-width:0;overflow-wrap:anywhere }
 .inbox-row button { flex-shrink:0 }
 #group-access-form fieldset { min-width:0 }
-.inbox-form input { width:100%;min-width:0;font:inherit;padding:.75rem;border:1px solid var(--line);border-radius:.6rem;background:var(--surface);color:inherit }
+.inbox-form input { width:100%;min-width:0;font:inherit;padding:.75rem;border:1px solid var(--line);border-radius:.6rem;background:var(--paper);color:inherit }
+.badge .favicon { display:block;object-fit:contain;width:min(24px,70%);height:auto;aspect-ratio:1;border-radius:3px }
+.badge { position:relative }
+.badge .favicon:not(.ready) { position:absolute;inset:0;margin:auto;opacity:0 }
+.service-mark { display:inline-flex;align-items:center;gap:.3rem }
+.service-dot { width:.46rem;height:.46rem;border-radius:50%;background:currentColor;opacity:.65 }
+.service-mark[data-status=up] .service-dot { background:#27834c;opacity:1 }
+.service-mark[data-status=down] .service-dot { background:#bc4839;opacity:1 }

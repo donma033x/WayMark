@@ -1,3 +1,4 @@
+import {targetURL,updateIndicators,MAX_PROBES,STALE_AFTER} from './link-indicators.mjs';
 import {claimsList,grantMatch} from './access.mjs';
 import {allowLoginAttempt} from './login-limit.mjs';
 import {handleOIDC,oidcSettings,oidcIdentityKey} from './oidc.mjs';
@@ -168,6 +169,12 @@ function parseURL(input){
   if (!/^https?:\/\//i.test(raw) || !parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.href.length > 2000) fail(422, '请输入完整的 HTTP 或 HTTPS 地址，不要在地址中填写账号或密码。');
   return parsed.href;
 }
+function checkSetting(body){
+  if(body.statusEnabled===undefined)return null;
+  if(typeof body.statusEnabled!=='boolean')fail(422,'在线检查开关无效。');
+  if(body.statusEnabled&&!targetURL(body.url))fail(422,'在线检查只支持不用自定义端口的公网 HTTPS 域名。');
+  return +body.statusEnabled;
+}
 const baseColumns = 'id,title,url,description,group_name,tags_json,visibility,pinned,card_size';
 const sort = 'group_name COLLATE NOCASE,pinned DESC,display_order,title COLLATE NOCASE,id';
 function represent(row,owner=false) {
@@ -303,10 +310,20 @@ async function readLater(request,env,path){
   }
   fail(404,'没有找到这条稍后读链接。');
 }
+async function favicon(request,env,id){
+  if(!validId(id))fail(404,'没有图标。');
+  const row=await env.DB.prepare("SELECT url FROM bookmarks WHERE id=? AND visibility='public'").bind(id).first();
+  const url=targetURL(row?.url);
+  if(!url)fail(404,'没有图标。');
+  const icon=await env.DB.prepare('SELECT mime,bytes FROM favicon_cache WHERE origin=? AND mime IS NOT NULL').bind(url.origin).first();
+  if(!icon?.bytes)fail(404,'没有图标。');
+  return new Response(request.method==='HEAD'?null:Uint8Array.from(icon.bytes),{headers:{...security,'Content-Type':icon.mime,'Cache-Control':'private, max-age=86400','Cross-Origin-Resource-Policy':'same-origin'}});
+}
 async function api(request, env, url, settings) {
   const {method} = request;
   const path = url.pathname;
   if (method !== 'GET' && method !== 'HEAD' && request.headers.get('Origin') !== url.origin) fail(403, '请求来源无效。');
+  if(path.startsWith('/api/favicon/')&&['GET','HEAD'].includes(method))return favicon(request,env,path.slice('/api/favicon/'.length));
   if(path==='/api/admin/group-access'&&['GET','PUT'].includes(method))return groupAccess(request,env,url);
   if(path==='/api/read-later'||path.startsWith('/api/read-later/'))return readLater(request,env,path);
   if(path==='/api/admin/settings'&&['GET','PUT'].includes(method))return adminSettings(request,env,url,settings);
@@ -330,13 +347,26 @@ async function api(request, env, url, settings) {
   if (path === '/api/bookmarks' && method === 'GET') {
     const options=await loginOptions(env,url);
     const owner = await authenticated(request, env, options);
-    const columns = owner ? `${baseColumns},private_note,alternate_json` : baseColumns;
+    const columns = `${baseColumns},check_enabled${owner?',private_note,alternate_json':''}`;
     const viewer=owner?null:await viewerSession(request,env,options);
     const filter=owner?'':`WHERE visibility='public'${viewer?` OR group_name IN (SELECT group_name FROM group_grants WHERE ${grantMatch})`:''}`;
     let statement=env.DB.prepare(`SELECT ${columns} FROM bookmarks ${filter} ORDER BY ${sort} LIMIT ${MAX_BOOKMARKS}`);
     if(viewer)statement=statement.bind(await providerKey(options.sso),viewer.viewer_sub,viewer.viewer_groups);
-    const {results}=await statement.all();
-    const bookmarks=results.map(row=>represent(row,owner));
+    const [{results},{results:cached},{results:health}]=await env.DB.batch([
+      statement, env.DB.prepare('SELECT origin FROM favicon_cache WHERE mime IS NOT NULL'),
+      env.DB.prepare('SELECT bookmark_id,target,status FROM bookmark_health WHERE checked_at>=?').bind(epoch()-STALE_AFTER)
+    ]);
+    const icons=new Set(cached.map(x=>x.origin)), checks=new Map(health.map(x=>[x.bookmark_id,x]));
+    const bookmarks=results.map(row=>{
+      const out=represent(row,owner), link=targetURL(row.url);
+      if(row.visibility==='public'&&link&&icons.has(link.origin))out.favicon=`/api/favicon/${row.id}`;
+      if(row.check_enabled&&(owner||row.visibility==='public')){
+        const health=checks.get(row.id);
+        out.status=health?.target===link?.href?health?.status??'unknown':'unknown';
+        if(owner)out.statusEnabled=true;
+      }
+      return out;
+    });
     const headers=!owner&&!viewer&&(request.headers.get('Cookie')||'').includes(`${SESSION}=`)?{'Set-Cookie':cookie('',0)}:{};
     return json({authenticated:owner,...(viewer?{viewer:true}:{}),bookmarks,ssoAvailable:!!options.sso,ssoLabel:options.label,passwordEnabled:options.password},200,headers);
   }
@@ -351,10 +381,10 @@ async function api(request, env, url, settings) {
   }
   if (path === '/api/bookmarks' && method === 'POST') {
     if (!await authenticated(request,env)) fail(401,'请先登录。');
-    const values = validate(await readJSON(request));
-    const id = crypto.randomUUID(), now = epoch();
-    const result = await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks) < ${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES}`).bind(id,...values,now,now,byteLen(values)).run();
-    if (!result.meta.changes) fail(409,'书签数量或存储容量已达到上限。');
+    const body=await readJSON(request), values=validate(body), check=checkSetting(body)??0;
+    const id=crypto.randomUUID(), now=epoch();
+    const result=await env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(id,...values,now,now,check,byteLen(values),check).run();
+    if(!result.meta.changes)fail(409,'书签数量、存储容量或在线检查数已达到上限。');
     return json({id},201);
   }
   if (path.startsWith('/api/bookmarks/') && ['PUT','DELETE'].includes(method)) {
@@ -363,9 +393,9 @@ async function api(request, env, url, settings) {
     if (!uuid.test(id) && !seedId.test(id)) fail(404,'没有找到这条书签。');
     let result;
     if (method === 'PUT') {
-      const values = validate(await readJSON(request));
-      result = await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES}`).bind(values[3],values[6],...values,epoch(),id,id,byteLen(values)).run();
-      if(!result.meta.changes && await env.DB.prepare('SELECT 1 FROM bookmarks WHERE id=?').bind(id).first())fail(409,'书签已达到存储容量上限。');
+      const body=await readJSON(request), values=validate(body), check=checkSetting(body);
+      result=await env.DB.prepare(`UPDATE bookmarks SET display_order=CASE WHEN group_name<>? OR pinned<>? THEN COALESCE((SELECT max(display_order) FROM bookmarks),0)+10 ELSE display_order END,title=?,url=?,description=?,group_name=?,tags_json=?,visibility=?,pinned=?,card_size=?,private_note=?,alternate_json=?,check_enabled=COALESCE(?,check_enabled),updated_at=? WHERE id=? AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks WHERE id<>?)+?<=${MAX_CATALOG_BYTES} AND (coalesce(?,0)=0 OR check_enabled=1 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES})`).bind(values[3],values[6],...values,targetURL(values[1])?check:0,epoch(),id,id,byteLen(values),check).run();
+      if(!result.meta.changes&&await env.DB.prepare('SELECT 1 FROM bookmarks WHERE id=?').bind(id).first())fail(409,'存储容量或在线检查数已达到上限。');
     } else {
       result = await env.DB.prepare('DELETE FROM bookmarks WHERE id = ?').bind(id).run();
     }
@@ -375,6 +405,7 @@ async function api(request, env, url, settings) {
   fail(404, '没有找到这个接口。');
 }
 export default {
+  async scheduled(event,env){ await updateIndicators(env,Math.floor(event.scheduledTime/1000)); },
   async fetch(request,env) {
     try {
       const url = new URL(request.url);
