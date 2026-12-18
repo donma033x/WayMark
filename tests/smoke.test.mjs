@@ -92,7 +92,7 @@ test('Chromium desktop: keyboard search, grouping, tags, owner login, private de
   const page=await browser.newPage({viewport:{width:1440,height:980},colorScheme:'light'});
   const issues=[];page.on('pageerror',e=>issues.push(e.message));page.on('console',m=>{if(m.type()==='error')issues.push(m.text());});
   await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();
-  assert.equal(await page.getByRole('link',{name:'作者：Don',exact:true}).getAttribute('href'),'https://github.com/donma033x');
+  assert.equal(await page.getByRole('link',{name:'GitHub 主页',exact:true}).getAttribute('href'),'https://github.com/donma033x');
   await page.keyboard.press('/');assert.ok(await page.locator('#search').evaluate(el=>el===document.activeElement));
   await page.locator('#search').fill('mdn 前端');assert.equal(await page.locator('.card').count(),1);
   await page.locator('#search').fill('');
@@ -255,6 +255,9 @@ test('Theme packs: original default, Dawn switch, separate saved color mode, and
     assert.equal(await html.getAttribute('data-theme-pack'),'forest');
     assert.equal(await html.getAttribute('data-theme'),'auto');
     assert.equal(await page.locator('body').evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(245, 246, 240)');
+    assert.equal(await page.getByRole('link',{name:'GitHub 主页',exact:true}).getAttribute('href'),'https://github.com/donma033x');
+    await page.locator('.footer-profile img').evaluate(img=>img.decode());
+    assert.equal((await page.locator('footer').innerText()).includes('Don'),false);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,`waymark-theme-forest-${width}.png`),fullPage:true,animations:'disabled'});
     await page.getByRole('button',{name:'外观设置'}).click();const dialog=page.getByRole('dialog');
@@ -268,6 +271,9 @@ test('Theme packs: original default, Dawn switch, separate saved color mode, and
     await page.locator('.hero-art').evaluate(img=>img.decode());
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     assert.equal(await page.locator('.card').count(),7);
+    assert.equal(await page.getByRole('link',{name:'GitHub 主页',exact:true}).getAttribute('href'),'https://github.com/donma033x');
+    await page.locator('.footer-profile img').evaluate(img=>img.decode());
+    assert.equal((await page.locator('footer').innerText()).includes('Don'),false);
     if(process.env.WAYMARK_SHOTS)await page.screenshot({path:join(process.env.WAYMARK_SHOTS,`waymark-theme-dawn-${width}.png`),fullPage:true,animations:'disabled'});
     if(width===390){
       await page.getByRole('button',{name:'外观设置'}).click();await dialog.getByText('深色',{exact:true}).click();await dialog.getByRole('button',{name:'关闭'}).click();

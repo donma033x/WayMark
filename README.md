@@ -1,7 +1,5 @@
 # 路标 Waymark
 
-作者：[Don](https://github.com/donma033x)
-
 一个运行在 Cloudflare Workers + D1 上的中文书签导航。访客只能收到公开记录；管理员登录后可查看私密记录、直接添加或编辑、分组、贴标签、置顶和删除。自带 7 条通用公开书签，没有任何预置私密书签。
 
 ## 本地检查
@@ -135,3 +133,5 @@ D1 与 Worker 分开保留。回滚时在 Cloudflare 的 Deployments 里回滚 W
 - [OneNav](https://github.com/helloxz/onenav) / [作者使用指南](https://en.xiaoz.org/post/16772)：搜索、私密书签、登录后的在线管理。
 - [Van Nav](https://github.com/Mereithhh/van-nav)：搜索优先的简洁主题、分类入口和明暗切换。
 - [Cloudflare Workers 价格与限额](https://developers.cloudflare.com/workers/platform/pricing/) / [D1 价格与限额](https://developers.cloudflare.com/d1/platform/pricing/) / [自定义域](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。
+
+[GitHub · donma033x](https://github.com/donma033x)
