@@ -33,6 +33,12 @@ after(async()=>{await browser?.close();if(proc)try{process.kill(-proc.pid,'SIGTE
 function post(path,body,headers={}){return fetch(base+path,{method:'POST',headers:{origin:base,'content-type':'application/json',...headers},body:JSON.stringify(body)});}
 test('Standalone Worker uses only D1: embedded UI, assets, two themes, guest privacy and admin create/delete',async()=>{
   const api=await fetch(base+'/api/bookmarks');assert.equal(api.status,200);const guest=await api.json();assert.equal(guest.passwordEnabled,true);assert.equal(guest.bookmarks.length,7);assert.ok(guest.bookmarks.every(x=>x.visibility==='public'&&!Object.hasOwn(x,'note')));
+  const share=await (await fetch(base+'/?ref=synthetic')).text();
+  assert.ok(share.includes(`property="og:url" content="${base}/"`));
+  assert.ok(share.includes(`property="og:image" content="${base}/social-card.png"`));
+  assert.ok(share.includes(`name="twitter:image" content="${base}/social-card.png"`));
+  const cover=await fetch(base+'/social-card.png');assert.equal(cover.headers.get('content-type'),'image/png');
+  const coverBytes=Buffer.from(await cover.arrayBuffer());assert.equal(coverBytes.readUInt32BE(16),1200);assert.equal(coverBytes.readUInt32BE(20),630);
   const script=await fetch(base+'/themes/registry.js');assert.match(script.headers.get('content-type'),/javascript/);const etag=script.headers.get('etag');assert.equal((await fetch(base+'/themes/registry.js',{headers:{'If-None-Match':etag}})).status,304);
   assert.equal((await post('/api/bookmarks',{})).status,401);
   const page=await browser.newPage({viewport:{width:390,height:820},isMobile:true,hasTouch:true,colorScheme:'light'});await page.goto(base);await page.getByRole('link',{name:'GitHub',exact:true}).waitFor();

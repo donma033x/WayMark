@@ -478,6 +478,9 @@ async function home(request,env,url){
   const response=new Response(asset.body,{status:asset.status,headers});
   if(request.method==='HEAD'||!asset.ok)return response;
   const page=new HTMLRewriter();
+  const canonical=new URL('/',url).href, preview=new URL('/social-card.png',url).href;
+  page.on('meta[property="og:url"]',{element(el){el.setAttribute('content',canonical);}})
+    .on('meta[property="og:image"], meta[name="twitter:image"]',{element(el){el.setAttribute('content',preview);}});
   if(url.search)page.on('html',{async element(el){const entry=await context;if(entry?.param)el.setAttribute('data-password-url-param',entry.param);}});
   return page.on('#results-count',{
     async element(el){const entry=await (await context)?.catalog;if(entry?.html)el.setInnerContent(`${entry.count} 个链接`);}
