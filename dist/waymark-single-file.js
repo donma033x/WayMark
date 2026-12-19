@@ -1352,7 +1352,8 @@ var require_saxes = __commonJS({
 });
 
 // src/encrypted-backup.mjs
-var isBackupTime = (stamp) => new Date(stamp * 1e3).getUTCHours() === 2, FORMAT = "waymark-backup-v1", SEALED = "waymark-backup-v2", AAD = new TextEncoder().encode(SEALED), DOMAIN = new TextEncoder().encode("WayMark X25519 backup key"), MAX_SNAPSHOT = 3 * 1024 * 1024, backupFields = {
+var BACKUP_CRON = "*/5 * * * *";
+var backupWeek = (stamp) => Math.floor((stamp - 181200) / 604800), now = () => Math.floor(Date.now() / 1e3), FORMAT = "waymark-backup-v1", SEALED = "waymark-backup-v2", AAD = new TextEncoder().encode(SEALED), DOMAIN = new TextEncoder().encode("WayMark X25519 backup key"), MAX_SNAPSHOT = 3 * 1024 * 1024, backupFields = {
   bookmarks: "id title url description group_name tags_json visibility pinned created_at updated_at private_note alternate_json card_size display_order check_enabled".split(" "),
   group_grants: "provider group_name kind value".split(" "),
   read_later: "id url title created_at".split(" "),
@@ -1366,14 +1367,17 @@ function base64(bytes) {
 function decode(text) {
   return Uint8Array.from(atob(text), (x) => x.charCodeAt(0));
 }
-async function durableSnapshot(db, stamp) {
+async function readSnapshot(db, stamp, lease) {
   let entries = Object.entries(backupFields), result = await db.batch([
     db.prepare("SELECT name FROM d1_migrations ORDER BY name"),
-    ...entries.map(([table, cols]) => db.prepare(`SELECT ${cols.join(",")} FROM ${table} ORDER BY ${ordered[table]} LIMIT ${maxRows[table] + 1}`))
-  ]), tables = {};
+    ...entries.map(([table, cols]) => db.prepare(`SELECT ${cols.join(",")} FROM ${table} ORDER BY ${ordered[table]} LIMIT ${maxRows[table] + 1}`)),
+    ...lease ? [db.prepare("SELECT pending_token,heartbeat_week,instance_id FROM backup_pending WHERE id=1 AND lease_token=?").bind(lease)] : []
+  ]), state = lease ? result.at(-1).results[0] : null;
+  if (lease && !state) return null;
+  let tables = {};
   for (let [i, [key]] of entries.entries())
     if (tables[key] = result[i + 1].results, tables[key].length > maxRows[key]) throw Error("WayMark backup data exceeds supported limits");
-  return { format: FORMAT, createdAt: new Date(stamp * 1e3).toISOString(), migrations: result[0].results.map((x) => x.name), tables };
+  return { snapshot: { format: FORMAT, createdAt: new Date(stamp * 1e3).toISOString(), migrations: result[0].results.map((x) => x.name), tables }, state };
 }
 async function encryptBackup(snapshot, spki) {
   let bytes = new TextEncoder().encode(JSON.stringify(snapshot));
@@ -1394,25 +1398,45 @@ async function pushScheduledBackup(env, stamp, request = fetch) {
   let gist = env.WAYMARK_BACKUP_GIST_ID, owner = env.WAYMARK_BACKUP_GIST_OWNER, token = env.WAYMARK_BACKUP_TOKEN, spki = env.WAYMARK_BACKUP_PUBLIC_KEY;
   if (!gist && !owner && !token && !spki) return { status: "disabled" };
   if (typeof gist != "string" || !/^([a-f0-9]{20,40})$/i.test(gist) || typeof owner != "string" || !/^[-a-z\d]{1,39}$/i.test(owner) || !token || !spki) throw Error("WayMark backup configuration incomplete");
-  let api2 = new URL(`https://api.github.com/gists/${gist}`), headers = { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "WayMark encrypted backup", "x-github-api-version": "2022-11-28" }, r = await request(api2, { headers, redirect: "manual", signal: AbortSignal.timeout(5e3) });
-  if (!r.ok)
-    throw await r.body?.cancel(), Error("Cannot verify the configured GitHub Gist");
-  let info = await r.json();
-  if (info.id !== gist || info.owner?.login?.toLowerCase() !== owner.toLowerCase() || info.public !== !1) throw Error("WayMark backups require the configured owner\u2019s secret Gist");
-  let date = new Date(stamp * 1e3).toISOString().slice(0, 10);
-  if (info.files?.[encryptedFile] && info.files?.[metadataFile]?.content)
-    try {
-      if (JSON.parse(info.files[metadataFile].content).date === date) return { status: "already" };
-    } catch {
-    }
-  let encrypted = await encryptBackup(await durableSnapshot(env.DB, stamp), spki), body = JSON.stringify({ files: {
-    [encryptedFile]: { content: JSON.stringify(encrypted) + `
+  let lease = crypto.randomUUID(), time = now(), db = env.DB, week2 = backupWeek(stamp);
+  if (!await db.prepare(`UPDATE backup_pending SET lease_token=?,lease_until=?
+    WHERE id=1 AND (pending_token IS NOT NULL OR heartbeat_week<?) AND (lease_until IS NULL OR lease_until<=?) RETURNING id`).bind(lease, time + 240, week2, time).first()) return { status: "skipped" };
+  let published = !1, pending = null, heartbeat = null;
+  try {
+    let current = await readSnapshot(db, stamp, lease);
+    if (!current) return { status: "skipped" };
+    let { snapshot, state } = current;
+    if (pending = state.pending_token, heartbeat = state.heartbeat_week < week2 ? week2 : null, !pending && heartbeat === null) return { status: "skipped" };
+    let material = new TextEncoder().encode(JSON.stringify([state.instance_id, pending, heartbeat])), digest2 = new Uint8Array(await crypto.subtle.digest("SHA-256", material)), marker = Array.from(digest2.slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join(""), api2 = new URL(`https://api.github.com/gists/${gist}`), headers = { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "WayMark encrypted backup", "x-github-api-version": "2022-11-28" }, r = await request(api2, { headers, redirect: "manual", signal: AbortSignal.timeout(5e3) });
+    if (!r.ok)
+      throw await r.body?.cancel(), Error("Cannot verify the configured GitHub Gist");
+    let info = await r.json();
+    if (info.id !== gist || info.owner?.login?.toLowerCase() !== owner.toLowerCase() || info.public !== !1) throw Error("WayMark backups require the configured owner\u2019s secret Gist");
+    if (info.files?.[encryptedFile] && info.files?.[metadataFile]?.content)
+      try {
+        let metadata = JSON.parse(info.files[metadataFile].content);
+        if (metadata.format === SEALED && metadata.marker === marker)
+          return published = !0, { status: "already" };
+      } catch {
+      }
+    let encrypted = await encryptBackup(snapshot, spki), date = snapshot.createdAt.slice(0, 10), body = JSON.stringify({ files: {
+      [encryptedFile]: { content: JSON.stringify(encrypted) + `
 ` },
-    [metadataFile]: { content: JSON.stringify({ format: SEALED, date }) + `
+      [metadataFile]: { content: JSON.stringify({ format: SEALED, date, marker }) + `
 ` }
-  } }), write = await request(api2, { method: "PATCH", headers: { ...headers, "content-type": "application/json" }, redirect: "manual", signal: AbortSignal.timeout(9e3), body });
-  if (await write.body?.cancel(), write.status !== 200) throw Error("GitHub did not accept the encrypted WayMark Gist backup");
-  return { status: "written", date };
+    } });
+    if (!await db.prepare("SELECT 1 FROM backup_pending WHERE id=1 AND lease_token=? AND lease_until>?").bind(lease, now()).first()) return { status: "skipped" };
+    let write = await request(api2, { method: "PATCH", headers: { ...headers, "content-type": "application/json" }, redirect: "manual", signal: AbortSignal.timeout(9e3), body });
+    if (write.status !== 200)
+      throw await write.body?.cancel(), Error("GitHub did not accept the encrypted WayMark Gist backup");
+    return published = !0, await write.body?.cancel(), { status: "written", date };
+  } finally {
+    await db.prepare(`UPDATE backup_pending SET lease_token=NULL,lease_until=NULL,
+      pending_token=CASE WHEN pending_token=? THEN NULL ELSE pending_token END,
+      changed_at=CASE WHEN pending_token=? THEN NULL ELSE changed_at END,
+      heartbeat_week=MAX(heartbeat_week,COALESCE(?,heartbeat_week))
+      WHERE id=1 AND lease_token=?`).bind(published ? pending : null, published ? pending : null, published ? heartbeat : null, lease).run();
+  }
 }
 
 // src/favicon-svg.mjs
@@ -2643,23 +2667,23 @@ function validateClaimsSet(protectedHeader, encodedPayload, options = {}) {
     default:
       throw new TypeError("Invalid clockTolerance option type");
   }
-  let { currentDate } = options, now2 = epoch(currentDate || /* @__PURE__ */ new Date());
+  let { currentDate } = options, now3 = epoch(currentDate || /* @__PURE__ */ new Date());
   if ((payload.iat !== void 0 || maxTokenAge) && typeof payload.iat != "number")
     throw new JWTClaimValidationFailed('"iat" claim must be a number', payload, "iat", "invalid");
   if (payload.nbf !== void 0) {
     if (typeof payload.nbf != "number")
       throw new JWTClaimValidationFailed('"nbf" claim must be a number', payload, "nbf", "invalid");
-    if (payload.nbf > now2 + tolerance)
+    if (payload.nbf > now3 + tolerance)
       throw new JWTClaimValidationFailed('"nbf" claim timestamp check failed', payload, "nbf", "check_failed");
   }
   if (payload.exp !== void 0) {
     if (typeof payload.exp != "number")
       throw new JWTClaimValidationFailed('"exp" claim must be a number', payload, "exp", "invalid");
-    if (payload.exp <= now2 - tolerance)
+    if (payload.exp <= now3 - tolerance)
       throw new JWTExpired('"exp" claim timestamp check failed', payload, "exp", "check_failed");
   }
   if (maxTokenAge) {
-    let age = now2 - payload.iat, max = typeof maxTokenAge == "number" ? maxTokenAge : secs(maxTokenAge);
+    let age = now3 - payload.iat, max = typeof maxTokenAge == "number" ? maxTokenAge : secs(maxTokenAge);
     if (age - tolerance > max)
       throw new JWTExpired('"iat" claim timestamp check failed (too far in the past)', payload, "iat", "check_failed");
     if (age < 0 - tolerance)
@@ -2769,7 +2793,7 @@ function createLocalJWKSet(jwks) {
 }
 
 // src/oidc.mjs
-var TRANSACTION_COOKIE = "__Host-waymark-oidc", END = "/auth/oidc/callback", encoder2 = new TextEncoder(), hex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, "0")).join(""), random = () => hex(crypto.getRandomValues(new Uint8Array(32))), now = () => Math.floor(Date.now() / 1e3), asBytes = async (value) => new Uint8Array(await crypto.subtle.digest("SHA-256", encoder2.encode(value))), digest = async (value) => hex(await asBytes(value)), b64url = (value) => btoa(String.fromCharCode(...value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), opaque = /^[0-9a-f]{64}$/, supportedAlgorithms = ["RS256", "RS512", "ES256", "ES384", "ES512"], stateCookie = (value, age) => `${TRANSACTION_COOKIE}=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`, getState = (req) => req.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-waymark-oidc=([0-9a-f]{64})(?:;|$)/)?.[1] || null, caches = /* @__PURE__ */ new Map();
+var TRANSACTION_COOKIE = "__Host-waymark-oidc", END = "/auth/oidc/callback", encoder2 = new TextEncoder(), hex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, "0")).join(""), random = () => hex(crypto.getRandomValues(new Uint8Array(32))), now2 = () => Math.floor(Date.now() / 1e3), asBytes = async (value) => new Uint8Array(await crypto.subtle.digest("SHA-256", encoder2.encode(value))), digest = async (value) => hex(await asBytes(value)), b64url = (value) => btoa(String.fromCharCode(...value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), opaque = /^[0-9a-f]{64}$/, supportedAlgorithms = ["RS256", "RS512", "ES256", "ES384", "ES512"], stateCookie = (value, age) => `${TRANSACTION_COOKIE}=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`, getState = (req) => req.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-waymark-oidc=([0-9a-f]{64})(?:;|$)/)?.[1] || null, caches = /* @__PURE__ */ new Map();
 function loopback(url) {
   return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
 }
@@ -2836,7 +2860,7 @@ function serverEndpoint(config, value) {
 }
 async function discover(config) {
   let key = JSON.stringify([config.issuer, config.internalBase, config.appName, config.algorithm, config.tokenAuth]), saved = caches.get(key);
-  if (saved && saved.until > now()) return saved.data;
+  if (saved && saved.until > now2()) return saved.data;
   let data;
   try {
     data = await fetchJSON(`${config.internalBase}/.well-known/${config.appName ? `${config.appName}/` : ""}openid-configuration`);
@@ -2847,7 +2871,7 @@ async function discover(config) {
   }
   if (data.issuer !== config.issuer || !data.response_types_supported?.includes("code") || !data.code_challenge_methods_supported?.includes("S256") || !data.id_token_signing_alg_values_supported?.includes(config.algorithm) || !(data.token_endpoint_auth_methods_supported ?? ["client_secret_basic"]).includes(config.tokenAuth)) throw new Error("Missing OIDC capability");
   let out = { authorize: endpoint(new URL(config.issuer).origin, data.authorization_endpoint), token: serverEndpoint(config, data.token_endpoint), jwks: serverEndpoint(config, data.jwks_uri) };
-  return caches.set(key, { until: now() + 300, data: out }), out;
+  return caches.set(key, { until: now2() + 300, data: out }), out;
 }
 function redirect(location, { transaction = null, session = null, headers = {} } = {}) {
   let h = new Headers({ ...headers, Location: location, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" });
@@ -2860,7 +2884,7 @@ async function handleOIDC(request, env, { security: security2, createSession: cr
   try {
     if (url.pathname === "/auth/oidc/start") {
       if (!await allowLoginAttempt(request, env, "oidc")) return deny();
-      let provider2 = await discover(config), state2 = random(), nonce = random(), verifier = random(), stamp = now(), stateDigest = await stateKey(state2);
+      let provider2 = await discover(config), state2 = random(), nonce = random(), verifier = random(), stamp = now2(), stateDigest = await stateKey(state2);
       await env.DB.batch([
         env.DB.prepare("DELETE FROM oidc_transactions WHERE expires_at<=?").bind(stamp),
         env.DB.prepare("INSERT INTO oidc_transactions (state_digest,verifier,nonce,origin,expires_at) VALUES (?,?,?,?,?)").bind(stateDigest, verifier, nonce, url.origin, stamp + 300)
@@ -2870,7 +2894,7 @@ async function handleOIDC(request, env, { security: security2, createSession: cr
     }
     let query = url.searchParams, state = query.get("state"), code = query.get("code");
     if (!opaque.test(state || "") || getState(request) !== state || query.getAll("state").length !== 1 || query.getAll("code").length !== 1 || !code || code.length > 2048 || query.has("error") || query.has("iss") && (query.getAll("iss").length !== 1 || query.get("iss") !== config.issuer)) return deny();
-    let flow = await env.DB.prepare("DELETE FROM oidc_transactions WHERE state_digest=? AND origin=? AND expires_at>? RETURNING verifier,nonce").bind(await stateKey(state), url.origin, now()).first();
+    let flow = await env.DB.prepare("DELETE FROM oidc_transactions WHERE state_digest=? AND origin=? AND expires_at>? RETURNING verifier,nonce").bind(await stateKey(state), url.origin, now2()).first();
     if (!flow) return deny();
     let provider = await discover(config), headers = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, form = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: config.redirectUri, code_verifier: flow.verifier });
     if (config.tokenAuth === "client_secret_basic") {
@@ -3117,12 +3141,12 @@ async function importAction(request, env, path) {
   let input = await readJSON(request, 15e5), plan = await importPlan(input, env), summary = { stamp: plan.stamp, accepted: plan.rows.length, invalid: plan.invalid, duplicates: plan.duplicates, items: plan.rows.slice(0, 12).map(({ index, value: v }) => ({ row: index, title: v[0], group: v[3], visibility: v[5] })) };
   if (path.endsWith("/preview")) return json(summary);
   if (input.stamp !== plan.stamp && fail(409, "\u76EE\u5F55\u6216\u5BFC\u5165\u5185\u5BB9\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002"), plan.invalid.length && fail(422, "\u6587\u4EF6\u5185\u6709\u9519\u8BEF\u6761\u76EE\uFF0C\u8BF7\u4FEE\u6B63\u540E\u91CD\u65B0\u9884\u89C8\u3002"), !plan.rows.length) return json({ ...summary, added: 0 });
-  let payload = JSON.stringify(plan.rows.map((r) => [crypto.randomUUID(), ...r.value])), byteDelta = plan.rows.reduce((sum, r) => sum + byteLen(r.value), 0), now2 = epoch2(), result = await env.DB.prepare(`WITH incoming AS MATERIALIZED (
+  let payload = JSON.stringify(plan.rows.map((r) => [crypto.randomUUID(), ...r.value])), byteDelta = plan.rows.reduce((sum, r) => sum + byteLen(r.value), 0), now3 = epoch2(), result = await env.DB.prepare(`WITH incoming AS MATERIALIZED (
     SELECT CAST(key AS INTEGER) AS idx,value AS v,json_extract(value,'$[2]') AS url FROM json_each(?)
   ), room AS MATERIALIZED (SELECT count(*) AS used,COALESCE(sum(${storedBytes}),0) AS bytes FROM bookmarks)
   INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,display_order,created_at,updated_at)
   SELECT json_extract(v,'$[0]'),json_extract(v,'$[1]'),url,json_extract(v,'$[3]'),json_extract(v,'$[4]'),json_extract(v,'$[5]'),json_extract(v,'$[6]'),json_extract(v,'$[7]'),json_extract(v,'$[8]'),json_extract(v,'$[9]'),json_extract(v,'$[10]'),COALESCE((SELECT max(display_order) FROM bookmarks),0)+(idx+1)*10,?,?
-  FROM incoming WHERE (SELECT used FROM room)+(SELECT count(*) FROM incoming)<=${MAX_BOOKMARKS} AND (SELECT bytes FROM room)+?<=${MAX_CATALOG_BYTES} AND NOT EXISTS (SELECT 1 FROM bookmarks AS b JOIN incoming AS i ON b.url=i.url) RETURNING id`).bind(payload, now2, now2, byteDelta).all();
+  FROM incoming WHERE (SELECT used FROM room)+(SELECT count(*) FROM incoming)<=${MAX_BOOKMARKS} AND (SELECT bytes FROM room)+?<=${MAX_CATALOG_BYTES} AND NOT EXISTS (SELECT 1 FROM bookmarks AS b JOIN incoming AS i ON b.url=i.url) RETURNING id`).bind(payload, now3, now3, byteDelta).all();
   return result.results.length !== plan.rows.length && fail(409, "\u76EE\u5F55\u5DF2\u53D8\u5316\u6216\u8FBE\u5230\u5BB9\u91CF\u4E0A\u9650\uFF0C\u672A\u5BFC\u5165\u4EFB\u4F55\u6761\u76EE\u3002"), json({ ...summary, added: result.results.length });
 }
 function validId(id) {
@@ -3281,9 +3305,9 @@ async function api(request, env, url, settings) {
   }
   if (path === "/api/bookmarks" && method === "POST") {
     await authenticated(request, env) || fail(401, "\u8BF7\u5148\u767B\u5F55\u3002");
-    let body = await readJSON(request), values = validate(body), check = checkSetting(body) ?? 0, id = crypto.randomUUID(), now2 = epoch2(), source = body.sourceInbox ?? null;
+    let body = await readJSON(request), values = validate(body), check = checkSetting(body) ?? 0, id = crypto.randomUUID(), now3 = epoch2(), source = body.sourceInbox ?? null;
     source !== null && (typeof source != "string" || !uuid.test(source)) && fail(422, "\u7A0D\u540E\u8BFB\u94FE\u63A5\u65E0\u6548\u3002");
-    let insert = env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES}) AND (? IS NULL OR (EXISTS(SELECT 1 FROM read_later WHERE id=?) AND NOT EXISTS(SELECT 1 FROM bookmarks WHERE url=?)))`).bind(id, ...values, now2, now2, check, values[6], values[3], values[3], byteLen(values), check, source, source, values[1]), result;
+    let insert = env.DB.prepare(`INSERT INTO bookmarks (id,title,url,description,group_name,tags_json,visibility,pinned,card_size,private_note,alternate_json,created_at,updated_at,check_enabled,display_order) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?=1 THEN COALESCE((SELECT min(display_order) FROM bookmarks WHERE group_name=?),10)-10 ELSE COALESCE((SELECT max(display_order) FROM bookmarks WHERE group_name=?),0)+10 END WHERE (SELECT count(*) FROM bookmarks)<${MAX_BOOKMARKS} AND (SELECT COALESCE(sum(${storedBytes}),0) FROM bookmarks)+?<=${MAX_CATALOG_BYTES} AND (?=0 OR (SELECT count(*) FROM bookmarks WHERE check_enabled=1)<${MAX_PROBES}) AND (? IS NULL OR (EXISTS(SELECT 1 FROM read_later WHERE id=?) AND NOT EXISTS(SELECT 1 FROM bookmarks WHERE url=?)))`).bind(id, ...values, now3, now3, check, values[6], values[3], values[3], byteLen(values), check, source, source, values[1]), result;
     return source ? [result] = await env.DB.batch([insert, env.DB.prepare("DELETE FROM read_later WHERE id=? AND EXISTS(SELECT 1 FROM bookmarks WHERE id=?)").bind(source, id)]) : result = await insert.run(), result.meta.changes || (source && (await env.DB.prepare("SELECT 1 FROM read_later WHERE id=?").bind(source).first() || fail(404, "\u8FD9\u6761\u7A0D\u540E\u8BFB\u94FE\u63A5\u5DF2\u4E0D\u5B58\u5728\u3002"), await env.DB.prepare("SELECT 1 FROM bookmarks WHERE url=?").bind(values[1]).first() && fail(409, "\u5DF2\u6709\u76F8\u540C\u7F51\u5740\u7684\u4E66\u7B7E\uFF0C\u672A\u8986\u76D6\u5185\u5BB9\uFF0C\u4E5F\u672A\u79FB\u9664\u7A0D\u540E\u8BFB\u94FE\u63A5\u3002")), fail(409, "\u4E66\u7B7E\u6570\u91CF\u3001\u5B58\u50A8\u5BB9\u91CF\u6216\u5728\u7EBF\u68C0\u67E5\u6570\u5DF2\u8FBE\u5230\u4E0A\u9650\u3002")), check && await checkBookmarkNow(env.DB, id, values[1]).catch(() => {
     }), json({ id }, 201);
   }
@@ -3358,14 +3382,16 @@ async function shareTarget(request, env, url) {
 var worker_default = {
   async scheduled(event, env) {
     let stamp = Math.floor(event.scheduledTime / 1e3);
-    if (event.cron === LINK_AUDIT_CRON) {
-      let tasks = [runLinkAudit(env.DB, stamp)];
-      isBackupTime(stamp) && tasks.push(pushScheduledBackup(env, stamp));
+    if (event.cron === LINK_AUDIT_CRON) return runLinkAudit(env.DB, stamp);
+    if (event.cron === BACKUP_CRON) {
+      let tasks = [pushScheduledBackup(env, stamp)];
+      new Date(event.scheduledTime).getUTCMinutes() % 15 === 0 && tasks.push(updateIndicators(env, stamp, fetch, !1));
       let failure = (await Promise.allSettled(tasks)).find((r) => r.status === "rejected");
       if (failure) throw failure.reason;
       return;
     }
-    return updateIndicators(env, stamp, fetch, event.cron === ICON_REFRESH_CRON);
+    if (event.cron === ICON_REFRESH_CRON) return updateIndicators(env, stamp, fetch, !0);
+    if (event.cron === "*/15 * * * *") return updateIndicators(env, stamp, fetch, !1);
   },
   async fetch(request, env) {
     try {

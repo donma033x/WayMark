@@ -1,6 +1,8 @@
 # 路标的异地加密备份
 
-自动备份默认不启用。配置后，Worker 每天 02:17 UTC（北京时间 10:17）检查一次，把最新加密备份写入你指定的 GitHub **secret Gist** 中的 `waymark-latest.json`。同日已有备份不覆盖；可从 Gist 的版本历史找早期密文。Secret Gist 不是私有仓库，知道网址的人都能读取，因此 Worker 先核对 Gist 所有者和非公开状态，再只将密文与日期送到 GitHub。保存数据包括书签（含私密、备注、备用网址和顺序）、分组授权、稍后读和 D1 中保存的页面设置。登录会话、尝试限流、临时 OIDC 数据和可重建的图标/巡检缓存不会进入备份。未存放在 D1 的 Worker 环境变量和密钥需另行保存。
+自动备份默认不启用。配置后，Worker 每五分钟检查一次。书签、分组授权、稍后读或 D1 设置有实际变化时，下次检查会把合并后的最新状态加密，写入指定 GitHub **secret Gist** 的 `waymark-latest.json`；没有变化的普通检查不会联系 GitHub。每周六 02:20 UTC（北京时间 10:20）额外写一次心跳快照，即使内容未改动；如果该次触发错过或写入失败，下次检查补上。刚升级时不立即创建一份重复的快照。上传失败会保留待备份标记，下次再试。定时触发可能有延迟，五分钟不是交付保证。每次写入仍是独立可恢复的完整快照，变化触发并不是只保存差异。可在 Gist 的版本历史查看早期密文。
+
+Secret Gist 不是私有仓库，知道网址的人都能读取。Worker 会先核对 Gist 所有者和非公开状态，只写入密文、日期和防止重复写入的随机标记。备份包括书签（含私密、备注、备用网址和顺序）、分组授权、稍后读和 D1 设置；不包括登录会话、尝试限流、临时 OIDC 数据或可重建的图标和巡检缓存。未存放在 D1 的 Worker 环境变量和密钥需另行保存。
 
 ## 首次配置
 
@@ -12,8 +14,8 @@
    node scripts/backup-ssh-key.mjs waymark-restore.pub
    ```
 
-3. 在 WayMark Worker 的变量和密钥中设置 `WAYMARK_BACKUP_GIST_ID`（Gist ID）、`WAYMARK_BACKUP_GIST_OWNER`（GitHub 用户名）、`WAYMARK_BACKUP_PUBLIC_KEY`（上面输出的公钥）和 **Secret** `WAYMARK_BACKUP_TOKEN`（Gist 写入令牌）。这些项目缺一不会产生备份。备份复用 `17 * * * *` UTC 的巡检触发器，只在每天 02:17 执行；单文件部署只需确保该触发器已经添加。
-4. 到下一个定时点后确认Gist 实际出现加密文件。要提前验证，先做一次独立测试恢复，不将任何测试内容写进待保护的数据库。
+3. 在 WayMark Worker 的变量和密钥中设置 `WAYMARK_BACKUP_GIST_ID`（Gist ID）、`WAYMARK_BACKUP_GIST_OWNER`（GitHub 用户名）、`WAYMARK_BACKUP_PUBLIC_KEY`（上面输出的公钥）和 **Secret** `WAYMARK_BACKUP_TOKEN`（Gist 写入令牌）。这些项目缺一不会产生备份。备份使用 `*/5 * * * *`。单文件部署时，先应用 [0013_change_triggered_backups.sql](../migrations/0013_change_triggered_backups.sql)，再把 `*/15 * * * *` 替换为 `*/5 * * * *`，保留原来的图标刷新和巡检触发器。五分钟触发器仍按原来的十五分钟间隔运行在线检查。
+4. 在产生一次实际变更后，等到下一次检查，确认 Gist 已出现或更新密文。要提前验证，先做一次独立测试恢复，不将任何测试内容写进待保护的数据库。
 
 ## 恢复到新数据库
 

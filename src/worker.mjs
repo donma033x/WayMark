@@ -1,4 +1,4 @@
-import {isBackupTime,pushScheduledBackup} from './encrypted-backup.mjs';
+import {BACKUP_CRON,pushScheduledBackup} from './encrypted-backup.mjs';
 import {archiveHref} from './wayback.mjs';
 import {AUDIT_WEEK,LINK_AUDIT_CRON,runLinkAudit,linkAuditReport} from './weekly-link-audit.mjs';
 import {sharedDraft} from '../public/shared-link.js';
@@ -516,15 +516,18 @@ async function shareTarget(request,env,url){
 export default {
   async scheduled(event,env){
     const stamp=Math.floor(event.scheduledTime/1000);
-    if(event.cron===LINK_AUDIT_CRON){
-      const tasks=[runLinkAudit(env.DB,stamp)];
-      // Reuse the hourly trigger rather than spending another account Cron slot.
-      if(isBackupTime(stamp))tasks.push(pushScheduledBackup(env,stamp));
+    if(event.cron===LINK_AUDIT_CRON)return runLinkAudit(env.DB,stamp);
+    if(event.cron===BACKUP_CRON){
+      const tasks=[pushScheduledBackup(env,stamp)];
+      // Preserve the existing 15-minute health and new-icon cadence without using another Cron slot.
+      if(new Date(event.scheduledTime).getUTCMinutes()%15===0)tasks.push(updateIndicators(env,stamp,fetch,false));
       const results=await Promise.allSettled(tasks);
       const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;
       return;
     }
-    return updateIndicators(env,stamp,fetch,event.cron===ICON_REFRESH_CRON);
+    if(event.cron===ICON_REFRESH_CRON)return updateIndicators(env,stamp,fetch,true);
+    // The old schedule may continue briefly while a new Cron configuration propagates.
+    if(event.cron==='*/15 * * * *')return updateIndicators(env,stamp,fetch,false);
   },
   async fetch(request,env) {
     try {
